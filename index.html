@@ -10,7 +10,7 @@
 (function(){var t='auto';try{t=(JSON.parse(localStorage.getItem('weekplan.ui'))||{}).theme||'auto'}catch(e){}
 var d=t==='dark'||(t==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);
 document.documentElement.dataset.theme=d?'dark':'light';
-document.querySelector('meta[name=theme-color]').content=d?'#1C1B19':'#FBF9F5'})();
+document.documentElement.style.backgroundColor=document.querySelector('meta[name=theme-color]').content=d?'#1C1B19':'#FBF9F5'})();
 </script>
 <style>
 :root{
@@ -108,7 +108,7 @@ main{max-width:1180px;margin:auto;padding:18px 32px 120px}
 .row.done>textarea{color:var(--ink3);text-decoration:line-through}
 .row.proj>textarea{font-weight:600}
 .meta{display:flex;align-items:center;gap:10px;flex:none;max-width:46%;min-height:30px;font-size:13px;color:var(--ink3);justify-content:flex-end}
-.crumb{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:190px}
+.crumb{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:260px}
 .crumb span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.crumb:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .chip{white-space:nowrap;border-radius:6px;padding:0 4px}
@@ -186,6 +186,7 @@ button.dotb:hover{background:var(--panel)}
 .days button.td b{color:var(--accent);font-weight:600}
 .days button.on{background:var(--accent)}.days button.on,.days button.on b{color:var(--bg)}
 .dr{display:flex;gap:6px;align-items:center;padding:6px 10px}
+.dr .btn{padding:3px 12px}
 .dr input{flex:1;min-width:0;border:1px solid var(--line2);border-radius:8px;background:none;padding:3px 8px}
 .sw{display:grid;grid-template-columns:repeat(9,1fr);gap:2px;padding:4px 8px 8px}
 .sw button{width:26px;height:26px;display:grid;place-items:center;border-radius:8px}
@@ -201,6 +202,7 @@ dialog{border:1px solid var(--line);border-radius:16px;padding:24px 26px;backgro
 dialog::backdrop{background:rgba(30,28,24,.35)}
 dialog h3{margin:0 0 8px;font-size:17px}
 dialog p{margin:0 0 14px;color:var(--ink2);font-size:14px}
+dialog img{display:block;width:100%;border:1px solid var(--line);margin-bottom:14px}
 dialog select{width:100%;padding:6px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--raise);margin-bottom:16px}
 dialog .f{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .ghost{position:fixed;z-index:80;pointer-events:none;background:var(--raise);box-shadow:var(--shadow);border-radius:8px;padding:5px 12px;font-size:14px;max-width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -217,7 +219,7 @@ body.drag{cursor:grabbing;user-select:none}
   .brand{flex:1}.top .sp{display:none}.tabs{order:5;width:100%}.tab{flex:1;text-align:center}
   main{padding:10px 18px 110px}
   .hero-h{gap:12px;align-items:flex-start;flex-wrap:wrap}.hero .fig{font-size:44px;text-align:left}.hero .cnt{text-align:left}.wk h1,.ptitle{font-size:19px}
-  .day{grid-template-columns:40px minmax(0,1fr)}
+  .day{grid-template-columns:60px minmax(0,1fr)}.crumb{max-width:100%}
   .row{flex-wrap:wrap}.row textarea{flex-basis:40%}
   .meta{order:9;max-width:100%;width:100%;justify-content:flex-start;padding-left:72px;min-height:0;margin-top:-4px;flex-wrap:wrap;row-gap:0}
   .meta:empty{display:none}
@@ -229,6 +231,7 @@ body.drag{cursor:grabbing;user-select:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media print{
   :root,html[data-theme=dark]{--bg:#fff;--panel:#fff;--ink:#000;--ink2:#333;--ink3:#555;--line:#ccc;--line2:#aaa;--accent:#3C6E5B;--track:#DCE6E0;color-scheme:light}
+  html,body{background:#fff!important}
   .top,.aside,.add,.handle,.acts,.toast,.pop,.ib,.bar,.plist,.carry,.lk{display:none!important}
   .week,.projs{display:block}main{padding:0;max-width:none}.wk{margin-left:0}.row{margin-left:0}.kids{margin-left:24px}.day,.row{break-inside:avoid}
   *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
@@ -391,7 +394,8 @@ function dayPlace(n,slot,ref=null,pos='after'){const a=slotRows(slot).filter(x=>
 const rawWhen=(n,slot)=>{const p=n.parent?eff(N(n.parent)):null;n.when=slot===p?null:(slot||'-')};
 /* 從過去的週移走時，已完成的步驟留在原本那週，過去的紀錄才不會變 */
 function pinDone(n){const old=eff(n);if(old&&weekOf(old)<thisWeek()&&!isLeaf(n))for(const l of leaves(n))if(l.done&&eff(l)===old&&inherits(l,n))l.when=old}
-function setWhen(n,slot){if(n.kind==='project')return;pinDone(n);rawWhen(n,slot);if(slot)dayPlace(n,slot)}
+/* 使用者明確設的日期就固定下來，不跟著母項移動 */
+function setWhen(n,slot){if(n.kind==='project')return;pinDone(n);if(slot){n.when=slot;dayPlace(n,slot)}else rawWhen(n,null)}
 function inherits(l,n){while(l&&l!==n){if(l.when)return false;l=l.parent?N(l.parent):null}return l===n}
 function delTree(n){for(const c of [...kids(n.id)])delTree(c);delete state.nodes[n.id];dirty()}
 function remove(n){const k=isLeaf(n)?0:leaves(n).length;mutate(()=>delTree(n));toast(k?`已刪除（含 ${k} 個步驟）`:'已刪除',true)}
@@ -461,7 +465,8 @@ function pop(anchor,content){
 const mi=(label,fn,o={})=>h('button',{class:'mi '+(o.cls||''),type:'button',onclick:()=>{if(!o.keep)closePop();fn()}},o.dot!==undefined&&dot(o.dot),h('span',{},label),o.k&&h('span',{class:'k'},o.k));
 const cap=t=>h('div',{class:'cap'},t);
 document.addEventListener('pointerdown',e=>{if(popEl&&!popEl.contains(e.target)&&!(popFrom&&popFrom.contains(e.target)))closePop()},true);
-addEventListener('resize',()=>closePop());
+/* 只有寬度改變（轉向）才關選單；iPhone 鍵盤與日期選單會改變高度 */
+let lastW=innerWidth;addEventListener('resize',()=>{if(innerWidth!==lastW){lastW=innerWidth;closePop()}});
 function ask({title,body,select,actions}){return new Promise(res=>{
   const d=$('#dlg'),sel=select&&h('select',{'aria-label':'移到'},select.map(o=>h('option',{value:o[0]},o[1])));
   const done=v=>{d.onclose=null;d.close();res(v?{v,sel:sel&&sel.value}:null)};
@@ -477,14 +482,21 @@ function dueInfo(n){if(!n.due)return null;const d=diffD(n.due,today());if(isDone
 
 function datePop(anchor,n){
   const wk=ui.view==='week'?ui.week:thisWeek(),cur=eff(n),setW=s=>{closePop();mutate(()=>setWhen(n,s))};
+  /* iPhone 的日期選單每點一次就送出 change（空白欄一打開就先送今天），所以按「確定」才存 */
+  const field=(label,val,save,clearText,clear)=>{
+    const ok=h('button',{class:'btn',type:'button','aria-label':'確定'+label,onclick:()=>{if(!isDate(inp.value)){toast('請先選日期');return}const v=inp.value;closePop();save(v)}},'確定');
+    const mark=()=>ok.classList.toggle('p',isDate(inp.value)&&inp.value!==val);
+    const inp=h('input',{type:'date','aria-label':label,value:val,oninput:mark,onchange:mark,onkeydown:e=>{if(e.key==='Enter'){e.preventDefault();ok.click()}}});
+    return h('div',{class:'dr'},inp,ok,clear&&h('button',{class:'lk',type:'button',onclick:clear},clearText));
+  };
   const c=[];
   if(n.kind!=='project'){
     c.push(cap(`排到 ${md(wk)} – ${md(addD(wk,6))}`),
       h('div',{class:'days'},WD.map((w,i)=>{const d=addD(wk,i);return h('button',{type:'button',class:(cur===d?'on ':'')+(d===today()?'td':''),'aria-label':`排到 ${md(d)} 週${w}`,onclick:()=>setW(d)},w,h('b',{class:'num'},pd(d).getDate()))})),
       mi('這週，不指定哪天',()=>setW('W'+wk)),mi('下一週',()=>setW('W'+addD(wk,7))),
-      h('div',{class:'dr'},h('input',{type:'date','aria-label':'排到其他日期',value:cur&&cur[0]!=='W'?cur:'',onchange:e=>{if(isDate(e.target.value))setW(e.target.value)}}),cur&&h('button',{class:'lk',type:'button',onclick:()=>setW(null)},'不排')),h('hr'));
+      field('排到其他日期',cur&&cur[0]!=='W'?cur:'',setW,'不排',cur&&(()=>setW(null))),h('hr'));
   }
-  c.push(cap('截止日'),h('div',{class:'dr'},h('input',{type:'date','aria-label':'截止日',value:n.due||'',onchange:e=>{const v=e.target.value;if(isDate(v)){closePop();mutate(()=>{n.due=v})}}}),n.due&&h('button',{class:'lk',type:'button',onclick:()=>{closePop();mutate(()=>{n.due=null})}},'清除')));
+  c.push(cap('截止日'),field('截止日',n.due||'',v=>mutate(()=>{n.due=v}),'清除',n.due&&(()=>{closePop();mutate(()=>{n.due=null})})));
   pop(anchor,c);
 }
 function targetItems(pick,{onlyIdent=false,none='未分類',skip=null}={}){
@@ -520,6 +532,7 @@ const grow=t=>{if(!FS){t.style.height='auto';t.style.height=t.scrollHeight+'px'}
 let focusNext=null,rendering=false;
 const drafts={};
 
+function crumbText(n){const r=rootOf(n),i=identOf(n),p=n.parent&&N(n.parent),a=r.kind==='project'?(r.title||'未命名專案'):(i?i.name:'未分類');return p&&p.kind!=='project'?a+' › '+p.title:a}
 function item(n,ctx,depth=0){
   const ch=kids(n.id).filter(ctx.show),leaf=isLeaf(n),ls=leaf?[n]:leaves(n).filter(ctx.leaf),p=prog(ls),done=leaf?n.done:p.total>0&&p.done===p.total;
   const el=h('div',{class:'item','data-item':n.id});
@@ -534,9 +547,9 @@ function item(n,ctx,depth=0){
     onkeydown:e=>rowKey(e,n,ctx,ta,prev,nested)});
   const meta=h('div',{class:'meta'});
   if(!leaf&&p.total)meta.append(h('span',{class:'num'},`${p.done}/${p.total}`));
-  if(ctx.when&&n.when&&n.when!=='-')meta.append(h('button',{class:'chip num',type:'button',title:'排程',onclick:e=>datePop(e.currentTarget,n)},whenLabel(n.when)));
+  const w=ctx.when&&n.kind!=='project'&&eff(n);if(w)meta.append(h('button',{class:'chip num',type:'button',title:n.when?'排程':'排程（跟著母項）',onclick:e=>datePop(e.currentTarget,n)},whenLabel(w)));
   const du=dueInfo(n);if(du)meta.append(h('button',{class:'chip num '+du.c,type:'button',title:'截止日 '+md(n.due),onclick:e=>datePop(e.currentTarget,n)},du.t));
-  if(ctx.crumb&&depth===0){const r=rootOf(n),i=identOf(n),txt=r===n||r.kind!=='project'?(i?i.name:'未分類'):(r.title||'未命名專案');
+  if(ctx.crumb&&depth===0){const r=rootOf(n),i=identOf(n),txt=crumbText(n);
     meta.append(r.kind==='project'?h('button',{class:'crumb',type:'button',title:`開啟專案：${txt}（${i?i.name:'不屬於任何身份'}）`,onclick:()=>openProject(r.id)},dot(i),h('span',{},txt)):h('span',{class:'crumb',title:txt},dot(i),h('span',{},txt)))}
   const acts=h('div',{class:'acts'},n.kind==='project'?ib('open','開啟專案',()=>openProject(n.id),'s'):ib('cal','排程與截止日',e=>datePop(e.currentTarget,n),'s'),ib('more','更多',e=>rowMenu(e.currentTarget,n,ctx,prev(),nested()),'s'));
   el.append(h('div',{class:'row'+(done?' done':'')+(n.kind==='project'?' proj':''),'data-row':n.id},
@@ -835,6 +848,52 @@ const backup={
   },
   async unlink(){this.h=null;clearTimeout(this.t);this.set('off');await idb.set('handle',undefined).catch(()=>{});toast('已取消連結（檔案還在）')}
 };
+/* 把本週清單畫成 A4 圖片（iPhone 主畫面 App 無法直接列印） */
+function weekImages(wk){
+  const W=794,H=1123,M=56,F='"PingFang TC","Segoe UI","Noto Sans TC","Microsoft JhengHei UI","Microsoft JhengHei",sans-serif',col=c=>({blue:'#4F81A8',amber:'#B5793A',green:'#6E8F57',plum:'#A8618C',teal:'#3F8F8A',red:'#B85C55',indigo:'#7470B0',olive:'#948429',gray:'#8B877E'})[c]||'#8B877E';
+  const pages=[];let g,y;
+  const font=(px,w=400)=>{g.font=`${w} ${px}px ${F}`}, text=(t,x,yy,c='#2A2926',al='left')=>{g.fillStyle=c;g.textAlign=al;g.fillText(t,x,yy)};
+  const newPage=()=>{const c=document.createElement('canvas');c.width=W*2;c.height=H*2;g=c.getContext('2d');g.scale(2,2);g.fillStyle='#fff';g.fillRect(0,0,W,H);g.textBaseline='alphabetic';pages.push(c);y=M};
+  const need=px=>{if(y+px>H-M)newPage()};
+  const line=c=>{g.strokeStyle=c;g.lineWidth=1;g.beginPath();g.moveTo(M,y);g.lineTo(W-M,y);g.stroke()};
+  const dotAt=(x,yy,i)=>{g.beginPath();g.arc(x,yy,4,0,7);if(i){g.fillStyle=col(i.color);g.fill()}else{g.strokeStyle='#716D64';g.lineWidth=1.5;g.stroke()}};
+  const fit=(t,max)=>{if(g.measureText(t).width<=max)return t;while(t&&g.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…'};
+  const wrap=(t,max)=>{const out=[];let cur='';for(const k of t.match(/[\w.,'\-–]+|\s|./gu)||[]){if(g.measureText(cur+k).width<=max){cur+=k;continue}
+      if(cur.trim())out.push(cur);cur='';if(g.measureText(k).width<=max){cur=k.trimStart();continue}for(const ch of k){if(g.measureText(cur+ch).width>max){out.push(cur);cur=''}cur+=ch}}
+    if(cur.trim()||!out.length)out.push(cur);return out};
+  const ls=allLeaves().filter(l=>weekOf(eff(l))===wk),p=prog(ls),iso=isoWeek(wk);
+  newPage();
+  font(24,600);text(`${md(wk)} – ${md(addD(wk,6))}`,M,y+22);font(13);text(`${iso.y} 年第 ${iso.w} 週`,M,y+44,'#716D64');
+  font(40,300);text(p.pct+'%',W-M,y+40,'#2A2926','right');const pw=g.measureText(p.pct+'%').width;font(13);text(`完成 ${p.done} / ${p.total}`,W-M-pw-14,y+40,'#5F5C55','right');
+  y+=58;g.fillStyle='#DCE6E0';g.beginPath();g.roundRect(M,y,W-2*M,8,4);g.fill();if(p.pct){g.fillStyle='#3C6E5B';g.beginPath();g.roundRect(M,y,Math.max(8,(W-2*M)*p.pct/100),8,4);g.fill()}
+  y+=28;let x=M;font(12);for(const i of [...state.identities,null]){const q=prog(ls.filter(l=>identOf(l)===i));if(!q.total)continue;const t=`${i?i.name:'未分類'}  ${q.done}/${q.total}`,tw=g.measureText(t).width;if(x+tw+30>W-M){x=M;y+=20}dotAt(x+4,y-4,i);text(t,x+14,y,'#5F5C55');x+=tw+36}
+  y+=18;
+  const row=(n,slot,d)=>{
+    const ch=kids(n.id).filter(c=>eff(c)===slot&&tips(c).some(l=>eff(l)===slot)),leaf=isLeaf(n);if(leaf&&!n.title.trim())return;
+    const q=prog(leaves(n).filter(l=>eff(l)===slot)),done=leaf?n.done:q.total>0&&q.done===q.total,x0=M+74+d*22,du=dueInfo(n);
+    font(12);const side=[!leaf&&q.total?`${q.done}/${q.total}`:'',du?du.t:'',d===0?fit(crumbText(n),190):''].filter(Boolean).join('　'),sw=side?g.measureText(side).width+16+(d===0?14:0):0;
+    font(15,n.kind==='project'?600:400);const lines=wrap(n.title||'未命名',W-M-x0-26-sw);need(lines.length*23+4);
+    g.lineWidth=1.5;g.beginPath();g.arc(x0+8,y+11,7.5,0,7);if(done){g.fillStyle='#3C6E5B';g.fill();g.strokeStyle='#fff';g.beginPath();g.moveTo(x0+4.5,y+11.5);g.lineTo(x0+7,y+14);g.lineTo(x0+11.8,y+8);g.stroke()}else{g.strokeStyle='#716D64';g.stroke()}
+    font(12);if(side){let sx=W-M;for(const t of side.split('　').reverse()){text(t,sx,y+16,du&&du.c==='late'&&t===du.t?'#A8453C':'#716D64','right');sx-=g.measureText(t+'　').width}if(d===0)dotAt(W-M-sw+10,y+12,identOf(n))}
+    font(15);for(const t of lines){text(t,x0+26,y+16.5,done?'#716D64':'#2A2926');if(done){g.strokeStyle='#716D64';g.lineWidth=1;g.beginPath();g.moveTo(x0+26,y+11.5);g.lineTo(x0+26+g.measureText(t).width,y+11.5);g.stroke()}y+=23}
+    y+=4;for(const c of ch)row(c,slot,d+1);
+  };
+  for(const [slot,a,b] of [...WD.map((w,i)=>[addD(wk,i),'週'+w,String(pd(addD(wk,i)).getDate())]),['W'+wk,'未排日','']]){
+    const rows=slotRows(slot);if(slot[0]==='W'&&!rows.length)continue;
+    need(54);line('#E8E4DB');y+=12;font(12);text(a,M,y+13,'#716D64');if(b){font(20);text(b,M,y+35,'#5F5C55')}
+    const y0=y,pg=pages.length;rows.forEach(n=>row(n,slot,0));if(pages.length===pg)y=Math.max(y,y0+40);y+=8;
+  }
+  return pages;
+}
+async function shareWeek(){
+  const wk=ui.view==='week'?ui.week:thisWeek(),no=isoWeek(wk).w,pages=weekImages(wk),urls=pages.map(c=>c.toDataURL('image/png'));
+  /* 同步轉檔：分享必須緊接在點擊之後，不能先等非同步 */
+  const files=urls.map((u,k)=>{const b=atob(u.split(',')[1]),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return new File([a],`週計畫_W${no}${urls.length>1?'_'+(k+1):''}.png`,{type:'image/png'})});
+  try{if(!navigator.canShare||!navigator.canShare({files}))throw new Error('no share');await navigator.share({files})}
+  catch(e){if(e.name==='AbortError')return;
+    const d=$('#dlg');d.onclose=null;d.replaceChildren(h('h3',{},'長按圖片可儲存或列印'),...urls.map((u,k)=>h('img',{src:u,alt:`本週清單第 ${k+1} 頁`})),h('div',{class:'f'},h('button',{class:'btn p',type:'button',onclick:()=>d.close()},'關閉')));d.showModal()}
+}
+const touchUI=()=>matchMedia('(pointer:coarse)').matches;
 function exportFile(){const a=h('a',{href:URL.createObjectURL(new Blob([JSON.stringify(state,null,1)],{type:'application/json'})),download:`週計畫備份_${today()}.json`});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5e3)}
 function importFile(){const i=h('input',{type:'file',accept:'.json,application/json',onchange:async()=>{const f=i.files[0];if(!f)return;let s;try{s=sanitize(JSON.parse(await f.text()))}catch(e){return toast('這個檔案不是週計畫的備份')}
   const r=await ask({title:'匯入備份',body:`檔案有 ${s.identities.length} 個身份、${Object.keys(s.nodes).length} 項，會取代目前的 ${Object.keys(state.nodes).length} 項。匯入後仍可復原。`,actions:[['ok','匯入','p']]});if(r){mutate(()=>{state=s});toast('已匯入',true)}}});i.click()}
@@ -858,14 +917,16 @@ function archMenu(anchor){
 function mainMenu(a){
   const note=t=>h('div',{class:'empty',style:'padding:2px 10px 6px'},t);
   pop(a,[cap('自動備份'),!backup.ok?note('這個瀏覽器不支援，請用 Edge 或 Chrome'):backup.h?[note('連結：'+backup.name),mi('改連結其他檔案',()=>backup.linkOpen()),mi('取消連結',()=>backup.unlink())]:[mi('建立新的備份檔（可選 OneDrive）',()=>backup.linkNew()),mi('連結既有的備份檔',()=>backup.linkOpen())],
-    h('hr'),mi('匯出備份',exportFile),mi('匯入備份',importFile),mi('列印目前畫面',()=>print()),h('hr'),mi('已封存',()=>archMenu(a),{keep:true})]);
+    h('hr'),mi('匯出備份',exportFile),mi('匯入備份',importFile),touchUI()?mi('分享／列印本週',shareWeek):mi('列印目前畫面',()=>print()),h('hr'),mi('已封存',()=>archMenu(a),{keep:true})]);
 }
 function helpPop(a){const k=(x,t)=>[h('kbd',{},x),h('span',{},t)];
   pop(a,[cap('快速鍵'),h('div',{class:'help'},k('Enter','新增下一項'),k('Tab / Shift+Tab','降一層／升一層'),k('Ctrl+Enter','打勾'),k('Alt+↑ / ↓','上下移動'),k('↑ / ↓','切換項目'),k('Esc','離開輸入'),k('Ctrl+Z / Ctrl+Y','復原／重做'),k('N','新增事項'),k('1 · 2 · 3','切換畫面')),
     cap('提示'),h('div',{style:'padding:0 10px 8px;font-size:13px;color:var(--ink2);line-height:1.6'},'貼上多行文字會一次新增多項。拖到某項中間，會變成它的子步驟。進度只計算最底層的步驟。')])}
 function cycleTheme(){const o=['auto','light','dark'];ui.theme=o[(o.indexOf(ui.theme)+1)%3];saveUI();applyTheme();toast({auto:'深淺色：跟隨系統',light:'淺色',dark:'深色'}[ui.theme])}
 function applyTheme(){document.documentElement.dataset.theme=ui.theme==='dark'||(ui.theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';
-  $('meta[name=theme-color]').content=document.documentElement.dataset.theme==='dark'?'#1C1B19':'#FBF9F5'}
+  /* 狀態列：新舊 iOS 分別看頁面背景色與 theme-color，兩者都更新，meta 重建才會重新讀取 */
+  const c=document.documentElement.dataset.theme==='dark'?'#1C1B19':'#FBF9F5',m=$('meta[name=theme-color]'),k=m.cloneNode();k.content=c;m.replaceWith(k);
+  document.documentElement.style.backgroundColor=document.body.style.backgroundColor=c}
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);
 
 /* ───────── 繪製 ───────── */
@@ -913,7 +974,7 @@ function dayTick(){if(document.hidden||today()===dayNow)return;const w=monday(da
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushSave();else dayTick()});
 setInterval(dayTick,60000);
 
-render();backup.init();
+applyTheme();render();backup.init();
 </script>
 </body>
 </html>
