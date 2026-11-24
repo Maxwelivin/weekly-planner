@@ -345,10 +345,10 @@ function sanitize(r){
     s.nodes[id]={id,kind:n.kind==='project'?'project':rep?'repeat':'task',parent:n.parent?String(n.parent):null,identity:seen.has(String(n.identity))?String(n.identity):null,title:String(n.title||'').slice(0,300),done:!!n.done,
       when:okWhen(n.when)?n.when:null,due:isDate(n.due)?n.due:null,ord:+n.ord||0,dord:+n.dord||0,open:n.open!==false,archived:!!n.archived};
     if(rep){const log=Object.fromEntries(Object.entries(n.log&&typeof n.log==='object'?n.log:{}).filter(([k,v])=>isDate(k)&&(v==='done'||v==='skip')));
-      /* v4 的重複事項：從今天那次開始，前面沒打勾的不算逾期 */
-      let at=!legacy&&isDate(n.at)&&isOcc(rep,n.at)?n.at:null;
-      if(legacy||(!at&&!n.done)){at=addD(legacy?today():rep.from,-1);do at=nextOcc(rep,at);while(at&&log[at])}
-      Object.assign(s.nodes[id],{when:null,due:null,rep,log,at,done:!at});}}
+      /* v4、v5 的資料：舊規則下已經過去、沒打勾的日子記為跳過，不算未完成 */
+      const upto=legacy?today():isDate(n.at)?n.at:null;
+      if(upto){let x=addD(rep.from,-1);for(let i=0;i<4000;i++){x=nextOcc(rep,x);if(!x||x>=upto)break;if(!log[x])log[x]='skip'}}
+      Object.assign(s.nodes[id],{when:null,done:false,rep,log});}}
   for(const n of Object.values(s.nodes)){ if(n.kind==='project'){n.parent=null;n.when=null}
     if(n.parent&&(!s.nodes[n.parent]||s.nodes[n.parent].kind==='repeat'))n.parent=null;
     const path=new Set([n.id]);let p=n.parent;
@@ -403,15 +403,15 @@ function repLabel(n){const r=n.rep,N=r.every,ds=r.days.map(i=>WD[i]).join('');le
   else{const a=pd(r.from);s=(N===1?'每年':`每 ${N} 年`)+` ${a.getMonth()+1}/${a.getDate()}`}
   return s+(r.until?`・到 ${md(r.until)}`:'')}
 const isDone=n=>{if(isLeaf(n))return n.done;const l=leaves(n);return l.length>0&&l.every(x=>x.done)};
-/* 重複事項（同 iPhone 提醒事項）：一次只有一個「下一次」n.at；打勾後從原本的日期往後算下一次；沒做完會留著（逾期）；
-   log={日期:'done'|'skip'} 是紀錄；最後一次打勾後 done=true。不算進度、沒有子步驟 */
-function advance(n,d){let x=d;do x=nextOcc(n.rep,x);while(x&&n.log[x]);n.at=x;n.done=!x}
+/* 重複事項：設定方式同 iPhone 提醒事項；每個重複的日子各自一列、可不照順序打勾；
+   過了沒勾的留在原本那天標「未完成」。log={日期:'done'|'skip'}；不算進度、沒有子步驟、可有截止日 */
+const repOver=n=>!!n.rep.until&&n.rep.until<today();
+function repStat(n,wk){const t=today();let done=0,total=0,miss=0;for(let i=0;i<7;i++){const d=addD(wk,i);if(!isOcc(n.rep,d)||n.log[d]==='skip')continue;total++;if(n.log[d]==='done')done++;else if(d<t)miss++}return{done,total,miss}}
 const repsOf=n=>kids(n.id).flatMap(c=>c.kind==='repeat'?[c]:repsOf(c));
 const repsAll=()=>{const o=new Map(state.identities.map((x,i)=>[x.id,i]));return Object.values(state.nodes).filter(n=>n.kind==='repeat'&&!archived(n)).sort((a,b)=>(o.get(rootOf(a).identity)??99)-(o.get(rootOf(b).identity)??99)||a.ord-b.ord)};
 /* 某天要顯示的重複列：打勾／跳過紀錄，以及「下一次」（逾期的放在今天那格） */
-function repRowsOn(d,wk){const t=today(),out=[];for(const n of repsAll()){const st=n.log[d];if(st)out.push({n,st});
-  if(n.at&&(n.at<t&&monday(t)===wk?t:n.at)===d)out.push({n,st:n.at<t?'late':'todo'})}return out}
-const lastDone=n=>Object.keys(n.log).filter(k=>n.log[k]==='done').sort().pop();
+/* 某天要顯示的重複列：打勾／跳過的紀錄，或該重複的日子（過了沒勾＝未完成） */
+function repRowsOn(d){const t=today(),out=[];for(const n of repsAll()){const st=n.log[d];if(st)out.push({n,st});else if(isOcc(n.rep,d))out.push({n,st:d<t?'miss':'todo'})}return out}
 function prog(l){const total=l.length,done=l.filter(x=>x.done).length;let pct=total?Math.round(done/total*100):0;if(done<total)pct=Math.min(pct,99);if(done)pct=Math.max(pct,1);return{done,total,pct}}
 const isDesc=(id,anc)=>{let n=N(id);while(n){if(n.id===anc)return true;n=n.parent?N(n.parent):null}return false};
 const activeIdents=()=>state.identities.filter(i=>!i.archived);
@@ -455,7 +455,7 @@ function delTree(n){for(const c of [...kids(n.id)])delTree(c);delete state.nodes
 function remove(n){const k=isLeaf(n)?0:leaves(n).length;mutate(()=>delTree(n));toast(k?`已刪除（含 ${k} 個步驟）`:'已刪除',true)}
 let justId=null;
 function toggle(n,filter=()=>true){
-  if(n.kind==='repeat'){if(n.done){const d=lastDone(n);if(d)repUndo(n,d)}else repDone(n);return}
+  if(n.kind==='repeat'){const t=today();if(n.log[t])repSet(n,t,null);else if(isOcc(n.rep,t))repSet(n,t,'done');else toast('今天不用做');return}
   const ls=isLeaf(n)?[n]:leaves(n).filter(filter);if(!ls.length)return;
   const to=!ls.every(l=>l.done),ch=ls.filter(l=>l.done!==to).length;
   justId=to?n.id:null;mutate(()=>ls.forEach(l=>l.done=to));justId=null;
@@ -533,11 +533,10 @@ function ask({title,body,select,actions}){return new Promise(res=>{
 const dot=i=>h('span',{class:'dot'+(i?'':' none'),style:i?`--c:var(--c-${i.color})`:''});
 function whenLabel(w){if(!w)return'';if(w[0]==='W'){const m=w.slice(1),d=diffD(m,thisWeek())/7;return d===0?'本週':d===1?'下週':d===-1?'上週':md(m)+' 那週'}
   const t=today();return w===t?'今天':w===addD(t,1)?'明天':`${md(w)} 週${wdOf(w)}`}
-function dueInfo(n){if(!n.due)return null;const d=diffD(n.due,today());if(isDone(n))return{t:md(n.due)+' 截止',c:''};
+function dueInfo(n){if(!n.due)return null;const d=diffD(n.due,today());if(isDone(n)||(n.kind==='repeat'&&repOver(n)))return{t:md(n.due)+' 截止',c:''};
   if(d<0)return{t:`逾期 ${-d} 天`,c:'late'};if(d===0)return{t:'今天截止',c:'late'};if(d<=3)return{t:`剩 ${d} 天`,c:'soon'};return{t:md(n.due)+' 截止',c:''}}
 
 function datePop(anchor,n){
-  if(n.kind==='repeat')return repPop(anchor,n);
   const wk=ui.view==='week'?ui.week:thisWeek(),cur=eff(n),setW=s=>{closePop();mutate(()=>setWhen(n,s))};
   /* iPhone 的日期選單每點一次就送出 change（空白欄一打開就先送今天），所以按「確定」才存 */
   const field=(label,val,save,clearText,clear)=>{
@@ -547,24 +546,23 @@ function datePop(anchor,n){
     return h('div',{class:'dr'},inp,ok,clear&&h('button',{class:'lk',type:'button',onclick:clear},clearText));
   };
   const c=[];
-  if(n.kind!=='project'){
+  if(n.kind==='task'){
     c.push(cap(`排到 ${md(wk)} – ${md(addD(wk,6))}`),
       h('div',{class:'days'},WD.map((w,i)=>{const d=addD(wk,i);return h('button',{type:'button',class:(cur===d?'on ':'')+(d===today()?'td':''),'aria-label':`排到 ${md(d)} 週${w}`,onclick:()=>setW(d)},w,h('b',{class:'num'},pd(d).getDate()))})),
       mi('這週，不指定哪天',()=>setW('W'+wk)),mi('下一週',()=>setW('W'+addD(wk,7))),
       field('排到其他日期',cur&&cur[0]!=='W'?cur:'',setW,'不排',cur&&(()=>setW(null))),h('hr'));
   }
   c.push(cap('截止日'),field('截止日',n.due||'',v=>mutate(()=>{n.due=v}),'清除',n.due&&(()=>{closePop();mutate(()=>{n.due=null})})));
-  if(n.kind==='task'&&isLeaf(n))c.push(h('hr'),mi('重複　永不 ›',()=>repPop(anchor,n),{keep:true}));
+  if(n.kind==='repeat')c.push(h('hr'),mi('重複　'+repLabel(n)+' ›',()=>repPop(anchor,n),{keep:true}));
+  else if(n.kind==='task'&&isLeaf(n))c.push(h('hr'),mi('重複　永不 ›',()=>repPop(anchor,n),{keep:true}));
   pop(anchor,c);
 }
-function repDone(n){if(!n.at)return;justId=n.id;mutate(()=>{n.log[n.at]='done';advance(n,n.at)});justId=null;toast(n.at?'下一次：'+whenLabel(n.at):'重複已結束，全部完成',true)}
-function repSkip(n){if(!n.at)return;mutate(()=>{n.log[n.at]='skip';advance(n,n.at)});toast(n.at?'已跳過，下一次：'+whenLabel(n.at):'已跳過，重複已結束',true)}
-function repUndo(n,d){mutate(()=>{delete n.log[d];if(!n.at||d<n.at){n.at=d;n.done=false}})}
+function repSet(n,d,v){justId=v==='done'?n.id+d:null;mutate(()=>{if(v)n.log[d]=v;else delete n.log[d]});justId=null}
 /* 重複設定（同 iPhone 提醒事項：日期、重複、結束重複），按「確定」才存 */
 function repPop(anchor,n){
   const r=n.kind==='repeat'?n.rep:null,t=today(),e0=eff(n);
   const opt=(a)=>a.map(([v,l])=>h('option',{value:v},l)),sel=(label,a,v)=>{const x=h('select',{'aria-label':label,onchange:()=>sync()},opt(a));x.value=String(v);return x};
-  const dIn=h('input',{type:'date','aria-label':'日期',value:r?(n.at||lastDone(n)||r.from):(e0&&e0[0]!=='W'?e0:t),onchange:()=>sync()});
+  const dIn=h('input',{type:'date','aria-label':'開始日期',value:r?r.from:(e0&&e0[0]!=='W'?e0:t),onchange:()=>sync()});
   const pre=sel('重複',[['never','永不'],['day','每天'],['wkday','平日'],['wkend','週末'],['week','每週'],['week2','每兩週'],['month','每月'],['month3','每 3 個月'],['month6','每 6 個月'],['year','每年'],['custom','自訂']],'never');
   const fq=sel('頻率',[['day','天'],['week','週'],['month','個月'],['year','年']],r?r.freq:'day');
   const ev=h('input',{type:'number',min:1,max:99,value:r?r.every:1,inputmode:'numeric','aria-label':'每幾',oninput:()=>sync()});
@@ -578,8 +576,8 @@ function repPop(anchor,n){
   const cust=h('div',{class:'cust'},h('div',{class:'rp'},'每',ev,fq),box,mRow);
   const eSel=sel('結束重複',[['never','永不'],['date','於日期']],r&&r.until?'date':'never'),eIn=h('input',{type:'date','aria-label':'結束日期',value:r&&r.until||'',onchange:()=>{if(eIn.value)eSel.value='date';sync()}});
   /* 同一層（母項與兄弟項）最近的截止日 */
-  const near=(n.parent?[N(n.parent),...kids(n.parent)]:kids('').filter(x=>x.identity===rootOf(n).identity)).filter(x=>x!==n&&x.kind!=='repeat'&&x.due&&x.due>=t).sort((a,b)=>a.due<b.due?-1:1)[0];
-  const sc=near&&h('button',{class:'lk',type:'button',onclick:()=>{eSel.value='date';eIn.value=near.due;sync()}},`到 ${md(near.due)}（${near.title.length>12?near.title.slice(0,12)+'…':near.title} 截止）`);
+  const near=n.due&&n.due>=t?n:(n.parent?[N(n.parent),...kids(n.parent)]:kids('').filter(x=>x.identity===rootOf(n).identity)).filter(x=>x!==n&&x.kind!=='repeat'&&x.due&&x.due>=t).sort((a,b)=>a.due<b.due?-1:1)[0];
+  const sc=near&&h('button',{class:'lk',type:'button',onclick:()=>{eSel.value='date';eIn.value=near.due;sync()}},near===n?`到 ${md(n.due)}（同截止日）`:`到 ${md(near.due)}（${near.title.length>12?near.title.slice(0,12)+'…':near.title} 截止）`);
   const prev=h('div',{class:'prev'});
   /* 依日期判斷是哪一種常用選項 */
   const presetOf=(o,from)=>{const w=wdIdx(from),dd=pd(from).getDate(),k=o.days.join();if(o.nth)return'custom';
@@ -608,17 +606,18 @@ function repPop(anchor,n){
     const a=[];let x=addD(o.from,-1);for(let i=0;i<4;i++){x=nextOcc(o,x);if(!x)break;a.push(`${md(x)} 週${wdOf(x)}`)}
     prev.textContent=(a.length?'接下來：'+a.slice(0,3).join('、')+(a.length>3?'…':''):'')+(r?'':'　（不算進度）')}
   const save=()=>{const o=build();if(typeof o==='string')return toast(o);closePop();
-    if(!o){if(r)mutate(()=>{const d=dIn.value;n.kind='task';delete n.rep;delete n.log;delete n.at;n.when=null;setWhen(n,d)});if(r)toast('已改為不重複',true);return}
-    const was=!!r;mutate(()=>{if(!was){n.kind='repeat';n.log={};n.when=null;n.due=null}n.rep=o;advance(n,addD(o.from,-1))});
-    toast((was?'已更新重複設定':'已設為重複事項（不算進度）')+(n.at?'，下一次：'+whenLabel(n.at):''),true)};
+    if(!o){if(r)mutate(()=>{const d=dIn.value;n.kind='task';delete n.rep;delete n.log;n.when=null;setWhen(n,d)});if(r)toast('已改為不重複',true);return}
+    const was=!!r;mutate(()=>{if(!was){n.kind='repeat';n.log={};n.when=null;n.done=false}n.rep=o});
+    toast(was?'已更新重複設定':'已設為重複事項（不算進度）',true)};
   const fr=(l,...c)=>h('div',{class:'fr'},h('span',{class:'cap'},l),h('div',{class:'rp'},...c));
-  pop(anchor,[fr('日期',dIn),fr('重複',pre),cust,fr('結束重複',eSel,eIn),sc&&h('div',{class:'rp'},sc),prev,h('hr'),h('div',{class:'rp'},h('div',{class:'sp'}),h('button',{class:'btn p',type:'button',onclick:save},'確定'))]);sync();
+  pop(anchor,[fr('開始日期',dIn),fr('重複',pre),cust,fr('結束重複',eSel,eIn),sc&&h('div',{class:'rp'},sc),prev,h('hr'),h('div',{class:'rp'},h('div',{class:'sp'}),h('button',{class:'btn p',type:'button',onclick:save},'確定'))]);sync();
 }
 function repMenu(anchor,n,st,d,prev,nested){
   const c=[];
-  if(st==='todo'||st==='late')c.push(mi('完成這次',()=>repDone(n)),mi('跳過這次',()=>repSkip(n)));
-  else if(st==='done')c.push(mi('取消完成',()=>repUndo(n,d)));else if(st==='skip')c.push(mi('取消跳過',()=>repUndo(n,d)));
-  c.push(mi('重複設定',()=>repPop(anchor,n),{keep:true}));
+  const when=d===today()?'今天':md(d);
+  if(st==='todo'||st==='miss')c.push(mi(`完成（${when}）`,()=>repSet(n,d,'done')),mi(`跳過${when}`,()=>repSet(n,d,'skip')));
+  else if(st==='done')c.push(mi(`取消完成（${when}）`,()=>repSet(n,d,null)));else if(st==='skip')c.push(mi(`取消跳過（${when}）`,()=>repSet(n,d,null)));
+  c.push(mi('截止日與重複設定',()=>datePop(anchor,n),{keep:true}));
   if(prev)c.push(mi('降一層',()=>indent(n,prev),{k:'Tab'}));if(nested)c.push(mi('升一層',()=>outdent(n),{k:'Shift+Tab'}));
   c.push(mi('移到…',()=>pop(anchor,[cap('移到'),...targetItems(t=>moveTo(n,t))]),{keep:true}),h('hr'));
   if(!n.parent)c.push(mi('封存',()=>{mutate(()=>{n.archived=true});toast('已封存，可從右上「⋯」找回',true)}));
@@ -633,7 +632,7 @@ function targetItems(pick,{onlyIdent=false,none='未分類',skip=null}={}){
   return out;
 }
 function rowMenu(anchor,n,ctx,prev,nested){
-  if(n.kind==='repeat')return repMenu(anchor,n,n.done?'done':n.at<today()?'late':'todo',n.done?lastDone(n):n.at,prev,nested);
+  if(n.kind==='repeat'){const t=today();return repMenu(anchor,n,n.log[t]||(isOcc(n.rep,t)?'todo':null),t,prev,nested)}
   const c=[],proj=n.kind==='project';
   if(proj)c.push(mi('開啟專案',()=>openProject(n.id)));
   c.push(mi('新增子步驟',()=>childOf(n,ctx)),mi(proj?'設定截止日':'排程與截止日',()=>datePop(anchor,n),{keep:true}));
@@ -659,25 +658,27 @@ let focusNext=null,rendering=false;
 const drafts={};
 
 function repChk(n,st,d){
-  if(st==='skip')return h('button',{class:'chk',type:'button','aria-label':'取消跳過：'+n.title,title:'已跳過，點一下取消',onclick:()=>repUndo(n,d)},h('span',{class:'bx skip',html:I.dash}));
-  return h('button',{class:'chk'+(justId===n.id&&st!=='done'?'':justId===n.id?' just':''),type:'button',role:'checkbox','aria-checked':st==='done'?'true':'false','aria-label':(st==='done'?'已完成：':'完成這次：')+n.title,
-    html:`<span class="bx">${I.check}</span>`,onclick:()=>st==='done'?repUndo(n,d):repDone(n)});
+  if(!st)return h('span',{class:'chk',title:'今天不用做'},h('span',{class:'bx off'}));
+  if(st==='skip')return h('button',{class:'chk',type:'button','aria-label':'取消跳過：'+n.title,title:'已跳過，點一下取消',onclick:()=>repSet(n,d,null)},h('span',{class:'bx skip',html:I.dash}));
+  return h('button',{class:'chk'+(justId===n.id+d?' just':''),type:'button',role:'checkbox','aria-checked':st==='done'?'true':'false','aria-label':(d===today()?'今天':md(d))+'完成：'+n.title,
+    html:`<span class="bx">${I.check}</span>`,onclick:()=>repSet(n,d,st==='done'?null:'done')});
 }
 /* 本週畫面的重複列（同一事項可能出現在好幾天，所以標題不在這裡編輯） */
 function repRow({n,st},d){
   const i=identOf(n),txt=crumbText(n);
   return h('div',{class:'item','data-rep':n.id},h('div',{class:'row rep'+(st==='done'?' done':'')+(st==='skip'?' skipped':'')},
     h('span',{class:'handle',style:'visibility:hidden'}),h('span',{class:'chev nil'}),repChk(n,st,d),h('span',{class:'rico',html:I.rep,title:'重複事項：'+repLabel(n)}),h('span',{class:'rt'},n.title),
-    h('div',{class:'acts'},ib('more','更多',e=>repMenu(e.currentTarget,n,st,d),'s')),
-    h('div',{class:'meta'},st==='late'&&h('span',{class:'chip late num'},'逾期 '+md(n.at)),st==='skip'&&h('span',{},'已跳過'),h('span',{class:'crumb',title:txt},dot(i),h('span',{},txt)))));
+    h('div',{class:'acts'},ib('cal','截止日與重複設定',e=>datePop(e.currentTarget,n),'s'),ib('more','更多',e=>repMenu(e.currentTarget,n,st,d),'s')),
+    h('div',{class:'meta'},st==='miss'&&h('span',{class:'chip late'},'未完成'),st==='skip'&&h('span',{},'已跳過'),(st==='todo'||st==='miss')&&dueChip(n),h('span',{class:'crumb',title:txt},dot(i),h('span',{},txt)))));
 }
+function dueChip(n){const du=dueInfo(n);return du&&h('button',{class:'chip num '+du.c,type:'button',title:'截止日 '+md(n.due),onclick:e=>datePop(e.currentTarget,n)},du.t)}
 function crumbText(n){const r=rootOf(n),i=identOf(n),p=n.parent&&N(n.parent),a=r.kind==='project'?(r.title||'未命名專案'):(i?i.name:'未分類');return p&&p.kind!=='project'?a+' › '+p.title:a}
 function item(n,ctx,depth=0){
   const ch=kids(n.id).filter(ctx.show),leaf=isLeaf(n),ls=leaf?[n]:leaves(n).filter(ctx.leaf),p=prog(ls),done=leaf?n.done:p.total>0&&p.done===p.total;
   const el=h('div',{class:'item','data-item':n.id});
   const nested=()=>!!el.parentElement.closest('.item');
   const prev=()=>{const e=el.previousElementSibling;return e&&e.dataset.item?N(e.dataset.item):null};
-  const chk=n.kind==='repeat'?repChk(n,n.done?'done':'todo',n.done?lastDone(n):n.at):h('button',{class:'chk'+(justId===n.id?' just':''),type:'button',role:'checkbox','aria-checked':done?'true':p.done&&!leaf?'mixed':'false','aria-label':(leaf?'完成：':`完成 ${p.done}/${p.total}：`)+n.title,title:leaf?null:`${p.done} / ${p.total}`,
+  const chk=n.kind==='repeat'?repChk(n,n.log[today()]||(isOcc(n.rep,today())?'todo':null),today()):h('button',{class:'chk'+(justId===n.id?' just':''),type:'button',role:'checkbox','aria-checked':done?'true':p.done&&!leaf?'mixed':'false','aria-label':(leaf?'完成：':`完成 ${p.done}/${p.total}：`)+n.title,title:leaf?null:`${p.done} / ${p.total}`,
     html:leaf||done?`<span class="bx">${I.check}</span>`:ring(p),onclick:()=>toggle(n,ctx.leaf)});
   const ta=h('textarea',{rows:1,maxlength:300,'data-id':n.id,'aria-label':n.kind==='project'?'專案名稱':'事項',placeholder:n.kind==='project'?'未命名專案':'輸入事項',spellcheck:'false',value:n.title,
     onfocus:()=>beginEdit(n.id),
@@ -686,14 +687,15 @@ function item(n,ctx,depth=0){
     onkeydown:e=>rowKey(e,n,ctx,ta,prev,nested)});
   const meta=h('div',{class:'meta'});
   if(!leaf&&p.total)meta.append(h('span',{class:'num'},`${p.done}/${p.total}`));
-  if(n.kind==='repeat'){const t=today(),k=Object.keys(n.log).filter(d=>n.log[d]==='done'&&monday(d)===monday(t)).length,go=e=>repPop(e.currentTarget,n);
-    meta.append(h('button',{class:'chip',type:'button',title:'重複設定',onclick:go},repLabel(n)),h('button',{class:'chip num'+(n.at&&n.at<t?' late':''),type:'button',title:'重複設定',onclick:go},n.done?'已完成':n.at<t?'逾期 '+md(n.at):n.at===t?'今天':'下次 '+whenLabel(n.at)));if(k)meta.append(h('span',{class:'num'},`本週完成 ${k} 次`))}
+  if(n.kind==='repeat'){const q=repStat(n,thisWeek()),go=e=>repPop(e.currentTarget,n);meta.append(h('button',{class:'chip',type:'button',title:'重複設定',onclick:go},repLabel(n)));
+    if(repOver(n))meta.append(h('span',{},'已結束'));else if(q.total)meta.append(h('span',{class:'num'},`本週 ${q.done}/${q.total}`));else{const x=nextOcc(n.rep,addD(today(),-1));if(x)meta.append(h('span',{class:'num'},'下次 '+whenLabel(x)))}
+    if(q.miss)meta.append(h('span',{class:'chip late num'},`未完成 ${q.miss}`))}
   const w=ctx.when&&n.kind==='task'&&eff(n);if(w)meta.append(h('button',{class:'chip num',type:'button',title:n.when?'排程':'排程（跟著母項）',onclick:e=>datePop(e.currentTarget,n)},whenLabel(w)));
   const du=dueInfo(n);if(du)meta.append(h('button',{class:'chip num '+du.c,type:'button',title:'截止日 '+md(n.due),onclick:e=>datePop(e.currentTarget,n)},du.t));
   if(ctx.crumb&&depth===0){const r=rootOf(n),i=identOf(n),txt=crumbText(n);
     meta.append(r.kind==='project'?h('button',{class:'crumb',type:'button',title:`開啟專案：${txt}（${i?i.name:'不屬於任何身份'}）`,onclick:()=>openProject(r.id)},dot(i),h('span',{},txt)):h('span',{class:'crumb',title:txt},dot(i),h('span',{},txt)))}
-  const acts=h('div',{class:'acts'},n.kind==='project'?ib('open','開啟專案',()=>openProject(n.id),'s'):n.kind==='repeat'?ib('cal','重複設定',e=>repPop(e.currentTarget,n),'s'):ib('cal','排程與截止日',e=>datePop(e.currentTarget,n),'s'),ib('more','更多',e=>rowMenu(e.currentTarget,n,ctx,prev(),nested()),'s'));
-  el.append(h('div',{class:'row'+(done?' done':'')+(n.kind==='project'?' proj':'')+(n.kind==='repeat'?' rep'+(n.done?' done':''):''),'data-row':n.id},
+  const acts=h('div',{class:'acts'},n.kind==='project'?ib('open','開啟專案',()=>openProject(n.id),'s'):n.kind==='repeat'?ib('cal','截止日與重複設定',e=>datePop(e.currentTarget,n),'s'):ib('cal','排程與截止日',e=>datePop(e.currentTarget,n),'s'),ib('more','更多',e=>rowMenu(e.currentTarget,n,ctx,prev(),nested()),'s'));
+  el.append(h('div',{class:'row'+(done?' done':'')+(n.kind==='project'?' proj':'')+(n.kind==='repeat'?' rep'+(repOver(n)?' ended':''):''),'data-row':n.id},
     h('span',{class:'handle',html:I.grip,title:'拖曳調整',onpointerdown:e=>startDrag(e,n)}),
     h('button',{class:'chev'+(n.open?' open':'')+(ch.length?'':' nil'),type:'button','aria-label':n.open?'收合':'展開','aria-expanded':n.open,html:I.chev,onclick:()=>{n.open=!n.open;save();render()}}),
     chk,n.kind==='repeat'&&h('span',{class:'rico',html:I.rep,title:'重複事項'}),ta,acts,meta));
@@ -772,7 +774,7 @@ function viewWeek(){
     per.length?h('div',{class:'legend'},per.map(x=>h('span',{class:'lg'},dot(x.i),x.i?x.i.name:'未分類',h('b',{class:'num'},`${x.p.done}/${x.p.total}`)))):null);
   const slot=(s,lab,cls)=>{
     const ctx={inWeek:true,wk,slot:s,crumb:true,when:false,leaf:l=>eff(l)===s,show:c=>eff(c)===s&&tips(c).some(l=>eff(l)===s)};
-    return h('section',{class:'day '+cls},h('div',{class:'lab num'},lab),h('div',{},h('div',{class:'list','data-list':'slot:'+s},s[0]==='W'?null:repRowsOn(s,wk).map(x=>repRow(x,s)),slotRows(s).map(n=>item(n,ctx))),
+    return h('section',{class:'day '+cls},h('div',{class:'lab num'},lab),h('div',{},h('div',{class:'list','data-list':'slot:'+s},s[0]==='W'?null:repRowsOn(s).map(x=>repRow(x,s)),slotRows(s).map(n=>item(n,ctx))),
       addRow('slot:'+s,{target:true,label:'新增事項：'+(s[0]==='W'?'未排日':'週'+wdOf(s)),add:v=>addTask(v,{t:curTarget(),slot:s}),lastItem:()=>slotRows(s).at(-1)})));
   };
   const t=today();
@@ -824,7 +826,7 @@ function backlog(){
 /* ───────── 身份 ───────── */
 function viewIdent(){
   const wkOnly=ui.scope==='week',wk=thisWeek(),inS=l=>!wkOnly||weekOf(eff(l))===wk;
-  const showRep=r=>wkOnly?!!r.at&&(r.at<today()||monday(r.at)===wk)||Object.keys(r.log).some(d=>monday(d)===wk):!(ui.hideDone&&r.done);
+  const showRep=r=>wkOnly?[0,1,2,3,4,5,6].some(i=>{const d=addD(wk,i);return isOcc(r.rep,d)||r.log[d]}):!(ui.hideDone&&repOver(r));
   const ctx={inWeek:wkOnly,wk,slot:null,crumb:false,when:true,leaf:inS,
     show:n=>{if(n.kind==='repeat')return showRep(n);if(hasBlank(n)||repsOf(n).some(showRep))return true;const ls=leaves(n).filter(inS);
       if(!ls.length)return n.kind==='project'&&!wkOnly;
@@ -881,7 +883,7 @@ function viewProject(){
     const g=prog(leaves(p));list.append(h('button',{class:'pi',type:'button','aria-current':p===cur,onclick:()=>{ui.project=p.id;saveUI();render()}},h('div',{class:'r'},h('span',{},p.title||'未命名專案'),h('span',{class:'num'},g.total?g.pct+'%':'')),meter('pi:'+p.id,g.pct,'thin',(p.title||'未命名專案')+'進度')))}
   list.append(nb);
   const ls=leaves(cur),g=prog(ls),i=identOf(cur),du=dueInfo(cur),wl=ls.filter(l=>weekOf(eff(l))===thisWeek());
-  const ctx={inWeek:false,wk:thisWeek(),slot:null,crumb:false,when:true,leaf:()=>true,show:n=>n.kind==='repeat'?!(ui.hideDone&&n.done):hasBlank(n)||repsOf(n).some(r=>!r.done)||!(ui.hideDone&&isDone(n))};
+  const ctx={inWeek:false,wk:thisWeek(),slot:null,crumb:false,when:true,leaf:()=>true,show:n=>n.kind==='repeat'?!(ui.hideDone&&repOver(n)):hasBlank(n)||repsOf(n).some(r=>!repOver(r))||!(ui.hideDone&&isDone(n))};
   const pt=h('textarea',{class:'ptitle',rows:1,maxlength:300,'data-id':cur.id,'data-pt':'1','aria-label':'專案名稱',placeholder:'未命名專案',spellcheck:'false',value:cur.title,onfocus:()=>beginEdit(cur.id),
     oninput:()=>{const v=pt.value.replace(/\s*\n\s*/g,' ');if(v!==pt.value)pt.value=v;beginEdit(cur.id);edit.changed=true;cur.title=v;grow(pt);saveSoon()},onblur:()=>{if(rendering)return;if(flushEdit()){flushSave();setTimeout(soft,0)}},
     onkeydown:e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){e.preventDefault();refocus('proj:'+cur.id)}else if(e.key==='Escape')pt.blur()}});
@@ -1014,7 +1016,7 @@ function weekImages(wk){
   y+=18;
   const row=(n,slot,d,st)=>{
     const rp=n.kind==='repeat',ch=rp?[]:kids(n.id).filter(c=>eff(c)===slot&&tips(c).some(l=>eff(l)===slot)),leaf=rp||isLeaf(n);if(leaf&&!n.title.trim())return;
-    const q=prog(leaves(n).filter(l=>eff(l)===slot)),done=rp?st==='done':leaf?n.done:q.total>0&&q.done===q.total,x0=M+74+d*22,du=rp&&st==='late'?{t:'逾期 '+md(n.at),c:'late'}:dueInfo(n);
+    const q=prog(leaves(n).filter(l=>eff(l)===slot)),done=rp?st==='done':leaf?n.done:q.total>0&&q.done===q.total,x0=M+74+d*22,du=rp&&st==='miss'?{t:'未完成',c:'late'}:dueInfo(n);
     font(12);const side=[!leaf&&q.total?`${q.done}/${q.total}`:'',du?du.t:'',d===0?fit(crumbText(n),190):''].filter(Boolean).join('　'),sw=side?g.measureText(side).width+16+(d===0?14:0):0;
     font(15,n.kind==='project'?600:400);const lines=wrap(rp?'↻ '+n.title+(st==='skip'?'（跳過）':''):(n.title||'未命名'),W-M-x0-26-sw);need(lines.length*23+4);
     g.lineWidth=1.5;g.beginPath();g.arc(x0+8,y+11,7.5,0,7);if(done){g.fillStyle='#3C6E5B';g.fill();g.strokeStyle='#fff';g.beginPath();g.moveTo(x0+4.5,y+11.5);g.lineTo(x0+7,y+14);g.lineTo(x0+11.8,y+8);g.stroke()}else{g.strokeStyle='#716D64';g.stroke()}
@@ -1025,7 +1027,7 @@ function weekImages(wk){
   for(const [slot,a,b] of [...WD.map((w,i)=>[addD(wk,i),'週'+w,String(pd(addD(wk,i)).getDate())]),['W'+wk,'未排日','']]){
     const rows=slotRows(slot);if(slot[0]==='W'&&!rows.length)continue;
     need(54);line('#E8E4DB');y+=12;font(12);text(a,M,y+13,'#716D64');if(b){font(20);text(b,M,y+35,'#5F5C55')}
-    const y0=y,pg=pages.length;[...(slot[0]==='W'?[]:repRowsOn(slot,wk)),...rows].forEach(x=>x.n?row(x.n,slot,0,x.st):row(x,slot,0));if(pages.length===pg)y=Math.max(y,y0+40);y+=8;
+    const y0=y,pg=pages.length;[...(slot[0]==='W'?[]:repRowsOn(slot)),...rows].forEach(x=>x.n?row(x.n,slot,0,x.st):row(x,slot,0));if(pages.length===pg)y=Math.max(y,y0+40);y+=8;
   }
   return pages;
 }
@@ -1065,7 +1067,7 @@ function mainMenu(a){
 }
 function helpPop(a){const k=(x,t)=>[h('kbd',{},x),h('span',{},t)];
   pop(a,[cap('快速鍵'),h('div',{class:'help'},k('Enter','新增下一項'),k('Tab / Shift+Tab','降一層／升一層'),k('Ctrl+Enter','打勾'),k('Alt+↑ / ↓','上下移動'),k('↑ / ↓','切換項目'),k('Esc','離開輸入'),k('Ctrl+Z / Ctrl+Y','復原／重做'),k('N','新增事項'),k('1 · 2 · 3','切換畫面')),
-    cap('提示'),h('div',{style:'padding:0 10px 8px;font-size:13px;color:var(--ink2);line-height:1.6'},'重複事項：📅 →「重複」，設定方式同 iPhone 提醒事項；沒做完會留著，不算進度。貼上多行文字會一次新增多項。拖到某項中間，會變成它的子步驟。進度只計算最底層的步驟。')])}
+    cap('提示'),h('div',{style:'padding:0 10px 8px;font-size:13px;color:var(--ink2);line-height:1.6'},'重複事項：📅 →「重複」，設定方式同 iPhone 提醒事項；每個重複的日子各自打勾，過了沒勾標「未完成」，不算進度。貼上多行文字會一次新增多項。拖到某項中間，會變成它的子步驟。進度只計算最底層的步驟。')])}
 function cycleTheme(){const o=['auto','light','dark'];ui.theme=o[(o.indexOf(ui.theme)+1)%3];saveUI();applyTheme();toast({auto:'深淺色：跟隨系統',light:'淺色',dark:'深色'}[ui.theme])}
 function applyTheme(){document.documentElement.dataset.theme=ui.theme==='dark'||(ui.theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';
   /* 狀態列：新舊 iOS 分別看頁面背景色與 theme-color，兩者都更新，meta 重建才會重新讀取 */
