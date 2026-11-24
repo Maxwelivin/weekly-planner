@@ -1,2 +1,5 @@
 週計畫資料*.json
 週計畫備份*.json
+worker/node_modules/
+worker/.wrangler/
+worker/package-lock.json

@@ -212,6 +212,9 @@ dialog{border:1px solid var(--line);border-radius:16px;padding:24px 26px;backgro
 dialog::backdrop{background:rgba(30,28,24,.35)}
 dialog h3{margin:0 0 8px;font-size:17px}
 dialog p{margin:0 0 14px;color:var(--ink2);font-size:14px}
+dialog .code{font:600 clamp(15px,4.4vw,21px)/1.4 ui-monospace,Consolas,monospace;letter-spacing:.02em;white-space:nowrap;padding:12px;background:var(--panel);border-radius:10px;text-align:center;margin:0 0 14px;user-select:all;overflow-wrap:anywhere}
+dialog .fld{display:block;width:100%;padding:8px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--raise);margin:0 0 10px;font-size:16px}
+dialog .err{color:var(--danger);min-height:1.2em;margin:0 0 8px}dialog .warn{color:var(--warn)}dialog .btn:disabled{opacity:.6}
 dialog img{display:block;width:100%;border:1px solid var(--line);margin-bottom:14px}
 dialog select{width:100%;padding:6px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--raise);margin-bottom:16px}
 dialog .f{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
@@ -310,7 +313,7 @@ function isoWeek(mon){const y=pd(addD(mon,3)).getFullYear();return{y,w:1+Math.ro
 /* ───────── 資料 ─────────
    node: {id,kind:'task'|'project',parent,identity(只在最上層),title,done,when,due,ord,dord,open,archived}
    when: null=沿用上層, '-'=明確不排, 'YYYY-MM-DD'=某天, 'WYYYY-MM-DD'=某週不指定日（日期為該週一） */
-const blank=()=>({v:1,stamp:'',at:0,identities:[['個人','blue'],['家庭','amber'],['研究所','green'],['國中授課','plum']].map(([name,color])=>({id:uid(),name,color,archived:false})),nodes:{}});
+const blank=()=>({v:1,stamp:'',at:0,identities:[['個人','blue'],['家庭','amber'],['研究所','green'],['國中授課','plum']].map(([name,color])=>({id:uid(),name,color,archived:false})),nodes:{},iu:0,dead:{}});
 const okWhen=w=>w==='-'||isDate(w)||(typeof w==='string'&&w[0]==='W'&&isDate(w.slice(1)));
 /* 重複規則（同 iPhone 提醒事項）。rep={freq:'day'|'week'|'month'|'year',every,days:[0=週一…6=週日],mday,nth:{n:1–4 或 -1=最後一個,wd}|null,from,until} */
 function cleanRep(rp){
@@ -336,15 +339,15 @@ function isOcc(r,d){
 function nextOcc(r,after){let d=after<r.from?addD(r.from,-1):after;for(let i=0;i<4000;i++){d=addD(d,1);if(r.until&&d>r.until)return null;if(isOcc(r,d))return d}return null}
 function sanitize(r){
   if(!r||typeof r!=='object'||!Array.isArray(r.identities)||!r.nodes||typeof r.nodes!=='object')throw new Error('不是週計畫的備份檔');
-  const s={v:1,stamp:String(r.stamp||''),at:+r.at||0,identities:[],nodes:{}};
+  const s={v:1,stamp:String(r.stamp||''),at:+r.at||0,iu:+r.iu||0,dead:{},identities:[],nodes:{}};
   const safe=x=>/^[\w-]{1,40}$/.test(String(x)), seen=new Set();
   for(const i of r.identities){ if(!i||!safe(i.id)||seen.has(String(i.id)))continue; seen.add(String(i.id));
     s.identities.push({id:String(i.id),name:String(i.name||'未命名').slice(0,40),color:COLORS.includes(i.color)?i.color:'gray',archived:!!i.archived});}
   for(const n of Object.values(r.nodes)){ if(!n||!safe(n.id))continue; const id=String(n.id);
     const rp=n.rep&&typeof n.rep==='object'?n.rep:{},legacy=!rp.freq&&Array.isArray(rp.days),rep=n.kind==='repeat'&&isDate(rp.from)?cleanRep(rp):null;
     s.nodes[id]={id,kind:n.kind==='project'?'project':rep?'repeat':'task',parent:n.parent?String(n.parent):null,identity:seen.has(String(n.identity))?String(n.identity):null,title:String(n.title||'').slice(0,300),done:!!n.done,
-      when:okWhen(n.when)?n.when:null,due:isDate(n.due)?n.due:null,ord:+n.ord||0,dord:+n.dord||0,open:n.open!==false,archived:!!n.archived};
-    if(rep){const log=Object.fromEntries(Object.entries(n.log&&typeof n.log==='object'?n.log:{}).filter(([k,v])=>isDate(k)&&(v==='done'||v==='skip')));
+      when:okWhen(n.when)?n.when:null,due:isDate(n.due)?n.due:null,ord:+n.ord||0,dord:+n.dord||0,u:+n.u||0,open:n.open!==false,archived:!!n.archived};
+    if(rep){const log=Object.fromEntries(Object.entries(n.log&&typeof n.log==='object'?n.log:{}).filter(([k,v])=>isDate(k)&&(v==='done'||v==='skip')).sort());
       /* v4、v5 的資料：舊規則下已經過去、沒打勾的日子記為跳過，不算未完成 */
       const upto=legacy?today():isDate(n.at)?n.at:null;
       if(upto){let x=addD(rep.from,-1);for(let i=0;i<4000;i++){x=nextOcc(rep,x);if(!x||x>=upto)break;if(!log[x])log[x]='skip'}}
@@ -353,6 +356,7 @@ function sanitize(r){
     if(n.parent&&(!s.nodes[n.parent]||s.nodes[n.parent].kind==='repeat'))n.parent=null;
     const path=new Set([n.id]);let p=n.parent;
     while(p&&s.nodes[p]){if(path.has(p)){n.parent=null;break}path.add(p);p=s.nodes[p].parent}}
+  if(r.dead&&typeof r.dead==='object')for(const[k,v]of Object.entries(r.dead))if(safe(k)&&+v>0&&!s.nodes[k])s.dead[k]=+v;
   return s;
 }
 /* v1 的 bug 會留下空白子步驟並藏住母項目；清掉後母項目就會回來 */
@@ -367,11 +371,19 @@ ui.week=thisWeek();
 const saveUI=()=>{try{localStorage.setItem(UIKEY,JSON.stringify(ui))}catch(e){}};
 
 let saveErr='',saveT=0;
+/* 同步用：記下每一項最後修改的時間，刪掉的記在 dead，兩台合併時逐項取較新的 */
+let lastSer=new Map(),lastIdent='';
+const serNode=n=>JSON.stringify({...n,u:0});
+function initStamps(){lastSer=new Map(Object.values(state.nodes).map(n=>[n.id,serNode(n)]));lastIdent=JSON.stringify(state.identities)}
+function stampChanges(){const now=Date.now(),seen=new Set();
+  for(const n of Object.values(state.nodes)){seen.add(n.id);const k=serNode(n);if(lastSer.get(n.id)!==k){n.u=now;lastSer.set(n.id,k);delete state.dead[n.id]}}
+  for(const id of [...lastSer.keys()])if(!seen.has(id)){lastSer.delete(id);state.dead[id]=now}
+  const ik=JSON.stringify(state.identities);if(ik!==lastIdent){state.iu=now;lastIdent=ik}}
 function save(){
   clearTimeout(saveT);saveT=0;
-  state.stamp=uid();state.at=Date.now();
+  state.stamp=uid();state.at=Date.now();stampChanges();
   try{localStorage.setItem(KEY,JSON.stringify(state));saveErr=''}catch(e){saveErr='無法儲存，請先匯出備份'}
-  backup.queue();renderStatus();
+  backup.queue();cloud.queue();renderStatus();
 }
 const saveSoon=()=>{clearTimeout(saveT);saveT=setTimeout(save,300)};
 const flushSave=()=>{if(saveT)save()};
@@ -1043,6 +1055,106 @@ const touchUI=()=>matchMedia('(pointer:coarse)').matches;
 function exportFile(){const a=h('a',{href:URL.createObjectURL(new Blob([JSON.stringify(state,null,1)],{type:'application/json'})),download:`週計畫備份_${today()}.json`});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5e3)}
 function importFile(){const i=h('input',{type:'file',accept:'.json,application/json',onchange:async()=>{const f=i.files[0];if(!f)return;let s;try{s=sanitize(JSON.parse(await f.text()))}catch(e){return toast('這個檔案不是週計畫的備份')}
   const r=await ask({title:'匯入備份',body:`檔案有 ${s.identities.length} 個身份、${Object.keys(s.nodes).length} 項，會取代目前的 ${Object.keys(state.nodes).length} 項。匯入後仍可復原。`,actions:[['ok','匯入','p']]});if(r){mutate(()=>{state=s});toast('已匯入',true)}}});i.click()}
+/* ───────── 手機電腦同步（Cloudflare Worker；資料先在這台加密才上傳，雲端只有亂碼） ───────── */
+const CLOUD='weekplan.cloud',SYNC_URL='https://weekplan-sync.thesisx-wright.workers.dev',ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const b64e=u=>{let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s)},b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const fmtCode=c=>c.match(/.{1,4}/g).join('-');
+async function deriveKey(pass,code){const te=new TextEncoder(),base=await crypto.subtle.importKey('raw',te.encode(pass),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt:te.encode('weekplan-sync:'+code),iterations:250000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},true,['encrypt','decrypt'])}
+const cloudState=()=>({v:1,identities:state.identities,iu:state.iu,nodes:state.nodes,dead:state.dead});
+const canon=x=>JSON.stringify([x.identities,x.iu,Object.keys(x.nodes).sort().map(k=>x.nodes[k]),Object.keys(x.dead).sort().map(k=>[k,x.dead[k]])]);
+/* 逐項合併：同一項取較新的；刪除比修改新就刪；重複事項的打勾紀錄兩邊合起來 */
+function mergeStates(L,R){
+  const dead={...R.dead};for(const[id,t]of Object.entries(L.dead))dead[id]=Math.max(dead[id]||0,t);
+  const nodes={};for(const id of new Set([...Object.keys(L.nodes),...Object.keys(R.nodes)])){
+    const a=L.nodes[id],b=R.nodes[id];let w=!a?b:!b?a:b.u>a.u?b:a;
+    if(a&&b&&a.kind==='repeat'&&b.kind==='repeat')w={...w,log:{...(w===a?b:a).log,...w.log}};
+    if(dead[id]&&dead[id]>=w.u)continue;nodes[id]=w;delete dead[id]}
+  const cut=Date.now()-90*864e5;for(const id in dead)if(dead[id]<cut)delete dead[id];
+  return{...L,identities:R.iu>L.iu?R.identities:L.identities,iu:Math.max(L.iu,R.iu),nodes,dead}}
+/* 套用雲端的資料；回傳合併後是否和雲端不同（要再上傳） */
+function applyRemote(R){
+  flushSave();const M=sanitize(mergeStates(state,R));
+  if(canon(M)!==canon(sanitize(state))){state=M;state.stamp=uid();state.at=Date.now();initStamps();undoS.length=redoS.length=0;edit=null;dirty();
+    try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){saveErr='無法儲存，請先匯出備份'}backup.queue();soft()}
+  return canon(M)!==canon(R)}
+const cloud={cfg:null,key:null,busy:false,again:false,st:'off',time:'',err:'',t:0,
+  load(){try{this.cfg=JSON.parse(localStorage.getItem(CLOUD)||'null')}catch(e){this.cfg=null}this.key=null;if(!this.cfg)this.st='off'},
+  store(){try{this.cfg?localStorage.setItem(CLOUD,JSON.stringify(this.cfg)):localStorage.removeItem(CLOUD)}catch(e){}},
+  url:()=>localStorage.getItem('weekplan.syncurl')||SYNC_URL,
+  set(st){this.st=st;renderStatus()},
+  async k(){if(!this.key)this.key=await crypto.subtle.importKey('raw',b64d(this.cfg.k),'AES-GCM',false,['encrypt','decrypt']);return this.key},
+  async api(method,body,code=this.cfg.code){
+    const r=await fetch(this.url()+'/s',{method,cache:'no-store',headers:{'X-Sync':code,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+    const j=await r.json().catch(()=>({}));if(r.status===409)return{conflict:true,...j};if(!r.ok)throw new Error(j.error||'HTTP '+r.status);return j},
+  async enc(o,key){const iv=crypto.getRandomValues(new Uint8Array(12)),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key||await this.k(),new TextEncoder().encode(JSON.stringify(o))));return'v1.'+b64e(iv)+'.'+b64e(ct)},
+  async dec(x,key){const[v,iv,ct]=String(x).split('.');let pt;try{if(v!=='v1')throw 0;pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(iv)},key||await this.k(),b64d(ct))}catch(e){throw Object.assign(new Error('密語不對'),{bad:true})}return JSON.parse(new TextDecoder().decode(pt))},
+  /* 本機每次修改 lv+1；上傳成功時 sv＝當時的 lv。lv>sv 表示還有沒上傳的修改（離線、關掉 App 都記得） */
+  queue(){if(!this.cfg)return;this.cfg.lv=(this.cfg.lv||0)+1;this.store();clearTimeout(this.t);this.t=setTimeout(()=>this.sync(),1500)},
+  async sync(){
+    if(!this.cfg)return;if(this.busy){this.again=true;return}this.busy=true;clearTimeout(this.t);this.t=0;if(this.st!=='ok')this.set('busy');
+    try{
+      for(let i=0;i<5;i++){
+        const g=await this.api('GET');let push=(this.cfg.lv||0)>(this.cfg.sv||0)||!g.data;
+        if(g.data&&g.rev!==this.cfg.rev)push=applyRemote(sanitize(await this.dec(g.data)));
+        const lv=this.cfg.lv||0;
+        if(!push){this.cfg.rev=g.rev;this.cfg.sv=lv;break}
+        const p=await this.api('PUT',{base:g.rev,data:await this.enc(cloudState())});
+        if(p.conflict)continue;
+        this.cfg.rev=p.rev;this.cfg.sv=lv;break}
+      this.store();this.time=clock();this.err='';this.set('ok')
+    }catch(e){this.err=e.message;this.set(e.bad?'badkey':(!navigator.onLine||e instanceof TypeError)?'offline':'error')}
+    finally{this.busy=false;if(this.again){this.again=false;this.sync()}}},
+  click(){if(this.st==='badkey')return cloudDialog();this.sync().then(()=>{if(this.st==='ok')toast('已同步')})},
+  start(){this.load();renderStatus();if(this.cfg)this.sync();
+    setInterval(()=>{if(this.cfg&&!document.hidden)this.sync()},30000);
+    addEventListener('online',()=>this.sync());
+    document.addEventListener('visibilitychange',()=>{if(!this.cfg)return;if(document.hidden){if(this.t)this.sync()}else this.sync()})}
+};
+function cloudDialog(){
+  closePop();const d=$('#dlg'),c=cloud.cfg;d.onclose=null;
+  const show=(...k)=>{d.replaceChildren(...k.flat(Infinity).filter(Boolean));if(!d.open)d.showModal()};
+  const btn=(t,fn,cls='')=>h('button',{class:'btn '+cls,type:'button',onclick:fn},t),close=()=>btn('關閉',()=>d.close());
+  const fld=(label,type,ac,extra={})=>h('input',{class:'fld',type,'aria-label':label,placeholder:label,autocomplete:ac,spellcheck:'false',...extra});
+  const err=h('p',{class:'err',role:'alert'}),busy=async(b,fn)=>{const t=b.textContent;err.textContent='';b.disabled=true;b.textContent='處理中…';try{await fn()}finally{if(b.isConnected){b.disabled=false;b.textContent=t}}};
+  const fileNote=location.protocol==='file:'&&h('p',{class:'warn'},'你現在開的是電腦上的檔案。請改用網址版 maxwelivin.github.io/weekly-planner，才會和手機是同一個 App。這裡的資料要先「匯出備份」，再到網址版「匯入備份」。');
+  if(c)return show(h('h3',{},'手機電腦同步'),h('p',{},'已開啟'+(cloud.time?`，上次同步 ${cloud.time}`:'')+'。修改後會自動同步，資料先加密才上傳。'),
+    h('p',{},'讓另一台裝置加入：在那台按「⋯ → 手機電腦同步 → 加入另一台的同步」，輸入這組同步碼和你的密語。'),h('div',{class:'code num','aria-label':'同步碼'},fmtCode(c.code)),
+    h('div',{class:'f'},btn('這台停止同步',()=>show(h('h3',{},'這台停止同步？'),h('p',{},'資料會留在這台，只是不再和其他裝置同步。雲端的資料不會刪除，之後可以用同步碼再加入。'),
+        h('div',{class:'f'},btn('取消',()=>cloudDialog()),btn('停止同步',()=>{cloud.cfg=null;cloud.store();cloud.set('off');d.close();toast('這台已停止同步，資料仍留在這台')},'d'))),'d'),
+      btn('複製同步碼',()=>navigator.clipboard.writeText(fmtCode(c.code)).then(()=>toast('已複製'),()=>toast('無法複製，請照著輸入'))),
+      btn('立即同步',e=>busy(e.currentTarget,async()=>{await cloud.sync();if(cloud.st==='ok'){d.close();toast('已同步')}else err.textContent='同步失敗：'+(cloud.err||cloud.st)}),'p'),close()),err);
+  const create=()=>{const p1=fld('密語','password','new-password'),p2=fld('再輸入一次密語','password','new-password');
+    show(h('h3',{},'建立同步'),h('p',{},'設一組密語。資料會用它加密後才上傳，雲端只存亂碼；另一台加入時要輸入同一組。忘記密語就讀不回雲端的資料（各裝置上的資料還在），請記在安全的地方。'),p1,p2,err,
+      h('div',{class:'f'},btn('上一步',()=>cloudDialog()),btn('建立',e=>busy(e.currentTarget,async()=>{
+        if(p1.value.length<6)return err.textContent='密語至少 6 個字';if(p1.value!==p2.value)return err.textContent='兩次輸入的密語不一樣';
+        const code=Array.from(crypto.getRandomValues(new Uint8Array(20)),x=>ABC[x&31]).join(''),key=await deriveKey(p1.value,code);
+        cloud.cfg={code,k:b64e(new Uint8Array(await crypto.subtle.exportKey('raw',key))),rev:0,lv:1,sv:0};cloud.key=null;cloud.store();await cloud.sync();
+        if(cloud.st!=='ok'){err.textContent='建立失敗，請確認網路後再試（'+cloud.err+'）';cloud.cfg=null;cloud.store();cloud.set('off');return}
+        toast('已建立同步');cloudDialog()}),'p')));p1.focus()};
+  const join=()=>{const cf=fld('同步碼（20 個英數字）','text','off',{autocapitalize:'characters'}),pw=fld('密語','password','current-password');
+    show(h('h3',{},'加入另一台的同步'),h('p',{},'在已經開啟同步的那台按「⋯ → 手機電腦同步」，就看得到同步碼。'),cf,pw,err,
+      h('div',{class:'f'},btn('上一步',()=>cloudDialog()),btn('加入',e=>busy(e.currentTarget,async()=>{
+        const code=cf.value.toUpperCase().replace(/[^A-Z0-9]/g,'');if(!/^[A-Z2-9]{20}$/.test(code)||[...code].some(ch=>!ABC.includes(ch)))return err.textContent='同步碼應該是 20 個英文字母和數字，請再核對一次';
+        if(!pw.value)return err.textContent='請輸入密語';
+        let g,R;const key=await deriveKey(pw.value,code);
+        try{g=await cloud.api('GET',null,code)}catch(x){return err.textContent='連不上同步伺服器，請確認網路（'+x.message+'）'}
+        if(!g.data)return err.textContent='找不到這組同步碼的資料，請再核對一次';
+        try{R=sanitize(await cloud.dec(g.data,key))}catch(x){return err.textContent='密語不對'}
+        const raw=b64e(new Uint8Array(await crypto.subtle.exportKey('raw',key)));
+        const finish=mode=>{cloud.cfg={code,k:raw,rev:g.rev,lv:0,sv:0};cloud.key=null;cloud.store();
+          if(mode==='replace'){try{localStorage.setItem(KEY+'.before-sync',JSON.stringify(state))}catch(e){}state=R;state.stamp=uid();state.at=Date.now();initStamps();undoS.length=redoS.length=0;edit=null;dirty();
+            try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}render()}
+          else if(applyRemote(R)){cloud.cfg.lv=1;cloud.store()}
+          cloud.sync();toast('已加入同步');cloudDialog()};
+        const mine=Object.keys(state.nodes).length;if(!mine)return finish('replace');
+        show(h('h3',{},'這台已經有資料'),h('p',{},`雲端有 ${Object.keys(R.nodes).length} 項，這台有 ${mine} 項。`),
+          h('p',{},'「用雲端的取代」：這台改成和另一台一樣，這台原本的資料另存一份在瀏覽器裡。「合併兩邊」：兩邊的事項都保留，同一項取較新的。'),
+          h('div',{class:'f'},btn('取消',()=>cloudDialog()),btn('合併兩邊',()=>finish('merge')),btn('用雲端的取代這台',()=>finish('replace'),'p')))}),'p')));cf.focus()};
+  show(h('h3',{},'手機電腦同步'),h('p',{},'開啟後，手機和電腦的週計畫會自動保持一致。資料先在這台加密才上傳，雲端只存亂碼。'),
+    h('p',{},'先在資料正確的那台（例如手機）按「建立同步」，再到另一台按「加入」，輸入同步碼和密語。'),fileNote,
+    h('div',{class:'f'},close(),btn('加入另一台的同步',join),btn('這台是正確的資料：建立同步',create,'p')));
+}
 function renderStatus(){
   const b=$('#status'),s=backup.st;let t='已儲存',bad=false,tip='資料存在這個瀏覽器';
   if(saveErr){t=saveErr;bad=true}
@@ -1051,7 +1163,11 @@ function renderStatus(){
   else if(s==='perm'){t='點一下恢復自動備份';bad=true;tip='瀏覽器重新開啟後需要再同意一次'}
   else if(s==='conflict'){t='備份檔不同，點一下處理';bad=true}
   else if(s==='error'){t='備份失敗，點一下重試';bad=true}
-  b.textContent=t;b.title=tip;b.className='status num'+(bad?' bad':'');b.onclick=()=>backup.click();
+  const bk=['perm','conflict','error'].includes(s),cs=cloud.st;
+  if(!saveErr&&!loadErr&&cloud.cfg&&!bk){bad=false;
+    if(cs==='ok'){t='已同步 '+cloud.time;tip='手機電腦同步已開啟'}else if(cs==='offline'){t='離線，連上後同步';tip='修改都存在這台，連上網路就會同步'}
+    else if(cs==='badkey'){t='同步密語不對';bad=true;tip='點一下重新設定'}else if(cs==='error'){t='同步失敗，點一下重試';bad=true;tip=cloud.err}else{t='同步中…';tip=''}}
+  b.textContent=t;b.title=tip;b.className='status num'+(bad?' bad':'');b.onclick=()=>cloud.cfg&&!bk?cloud.click():backup.click();
 }
 function archMenu(anchor){
   const is=state.identities.filter(i=>i.archived),ns=kids('').filter(n=>n.archived),c=[];
@@ -1062,12 +1178,12 @@ function archMenu(anchor){
 }
 function mainMenu(a){
   const note=t=>h('div',{class:'empty',style:'padding:2px 10px 6px'},t);
-  pop(a,[cap('自動備份'),!backup.ok?note('這個瀏覽器不支援，請用 Edge 或 Chrome'):backup.h?[note('連結：'+backup.name),mi('改連結其他檔案',()=>backup.linkOpen()),mi('取消連結',()=>backup.unlink())]:[mi('建立新的備份檔（可選 OneDrive）',()=>backup.linkNew()),mi('連結既有的備份檔',()=>backup.linkOpen())],
+  pop(a,[mi(cloud.cfg?'手機電腦同步（已開啟）':'手機電腦同步…',cloudDialog),h('hr'),cap('自動備份'),!backup.ok?note('這個瀏覽器不支援，請用 Edge 或 Chrome'):backup.h?[note('連結：'+backup.name),mi('改連結其他檔案',()=>backup.linkOpen()),mi('取消連結',()=>backup.unlink())]:[mi('建立新的備份檔（可選 OneDrive）',()=>backup.linkNew()),mi('連結既有的備份檔',()=>backup.linkOpen())],
     h('hr'),mi('匯出備份',exportFile),mi('匯入備份',importFile),touchUI()?mi('分享／列印本週',shareWeek):mi('列印目前畫面',()=>print()),h('hr'),mi('已封存',()=>archMenu(a),{keep:true})]);
 }
 function helpPop(a){const k=(x,t)=>[h('kbd',{},x),h('span',{},t)];
   pop(a,[cap('快速鍵'),h('div',{class:'help'},k('Enter','新增下一項'),k('Tab / Shift+Tab','降一層／升一層'),k('Ctrl+Enter','打勾'),k('Alt+↑ / ↓','上下移動'),k('↑ / ↓','切換項目'),k('Esc','離開輸入'),k('Ctrl+Z / Ctrl+Y','復原／重做'),k('N','新增事項'),k('1 · 2 · 3','切換畫面')),
-    cap('提示'),h('div',{style:'padding:0 10px 8px;font-size:13px;color:var(--ink2);line-height:1.6'},'重複事項：📅 →「重複」，設定方式同 iPhone 提醒事項；每個重複的日子各自打勾，過了沒勾標「未完成」，不算進度。貼上多行文字會一次新增多項。拖到某項中間，會變成它的子步驟。進度只計算最底層的步驟。')])}
+    cap('提示'),h('div',{style:'padding:0 10px 8px;font-size:13px;color:var(--ink2);line-height:1.6'},'手機電腦同步：⋯ →「手機電腦同步」。重複事項：📅 →「重複」，設定方式同 iPhone 提醒事項；每個重複的日子各自打勾，過了沒勾標「未完成」，不算進度。貼上多行文字會一次新增多項。拖到某項中間，會變成它的子步驟。進度只計算最底層的步驟。')])}
 function cycleTheme(){const o=['auto','light','dark'];ui.theme=o[(o.indexOf(ui.theme)+1)%3];saveUI();applyTheme();toast({auto:'深淺色：跟隨系統',light:'淺色',dark:'深色'}[ui.theme])}
 function applyTheme(){document.documentElement.dataset.theme=ui.theme==='dark'||(ui.theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';
   /* 狀態列：新舊 iOS 分別看頁面背景色與 theme-color，兩者都更新，meta 重建才會重新讀取 */
@@ -1113,14 +1229,14 @@ addEventListener('keydown',e=>{
     else if(k==='n'){e.preventDefault();(ui.view==='week'&&$(`[data-add="slot:${today()}"]`)||$('.add input'))?.focus()}}
 });
 /* 同時開兩個分頁時保持同步 */
-addEventListener('storage',e=>{if(e.key===KEY&&e.newValue){try{state=sanitize(JSON.parse(e.newValue))}catch(_){return}undoS.length=redoS.length=0;edit=null;clearTimeout(saveT);saveT=0;dirty();soft()}});
+addEventListener('storage',e=>{if(e.key===CLOUD){cloud.load();renderStatus()}if(e.key===KEY&&e.newValue){try{state=sanitize(JSON.parse(e.newValue))}catch(_){return}initStamps();undoS.length=redoS.length=0;edit=null;clearTimeout(saveT);saveT=0;dirty();soft()}});
 addEventListener('pagehide',flushSave);
 let dayNow=today();
 function dayTick(){if(document.hidden||today()===dayNow)return;const w=monday(dayNow);dayNow=today();if(ui.week===w)ui.week=thisWeek();soft()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushSave();else dayTick()});
 setInterval(dayTick,60000);
 
-applyTheme();render();backup.init();
+initStamps();applyTheme();render();backup.init();cloud.start();
 </script>
 </body>
 </html>

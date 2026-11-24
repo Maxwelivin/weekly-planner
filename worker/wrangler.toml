@@ -1,0 +1,11 @@
+name = "weekplan-sync"
+main = "index.js"
+compatibility_date = "2025-09-01"
+
+[[durable_objects.bindings]]
+name = "SYNC"
+class_name = "SyncBox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SyncBox"]
