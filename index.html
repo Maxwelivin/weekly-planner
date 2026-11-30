@@ -585,6 +585,11 @@ function ask({title,body,select,actions}){return new Promise(res=>{
 const dot=i=>h('span',{class:'dot'+(i?'':' none'),style:i?`--c:var(--c-${i.color})`:''});
 function whenLabel(w){if(!w)return'';if(w[0]==='W'){const m=w.slice(1),d=diffD(m,thisWeek())/7;return d===0?'本週':d===1?'下週':d===-1?'上週':md(m)+' 那週'}
   const t=today();return w===t?'今天':w===addD(t,1)?'明天':`${md(w)} 週${wdOf(w)}`}
+/* 排程日期已過、還沒完成：日期天數標逾期；排在更早的週則標紅那一週。已經有逾期的截止日就不重複標 */
+function lateInfo(n){if(n.kind!=='task'||isDone(n))return null;const w=eff(n);if(!w)return null;
+  if(w[0]==='W')return w.slice(1)<thisWeek()?{t:whenLabel(w),c:'late'}:null;
+  const k=diffD(w,today());return k<0?{t:`逾期 ${-k} 天`,c:'late'}:null}
+const lateOnly=n=>{const l=lateInfo(n),u=dueInfo(n);return l&&!(u&&u.c==='late')?l:null};
 function dueInfo(n){if(!n.due)return null;const d=diffD(n.due,today());if(isDone(n)||(n.kind==='repeat'&&repOver(n)))return{t:md(n.due)+' 截止',c:''};
   if(d<0)return{t:`逾期 ${-d} 天`,c:'late'};if(d===0)return{t:'今天截止',c:'late'};if(d<=3)return{t:`剩 ${d} 天`,c:'soon'};return{t:md(n.due)+' 截止',c:''}}
 
@@ -743,7 +748,9 @@ function item(n,ctx,depth=0){
     if(repOver(n)){const L=repLife(n);meta.append(h('span',{class:'num'},`已結束・完成 ${L.done}/${L.total}`));
       if(L.miss)meta.append(h('button',{class:'chip late num',type:'button',title:'處理漏做的日子',onclick:e=>missPop(e.currentTarget,n)},`漏 ${L.miss} 天`))}else if(q.total)meta.append(h('span',{class:'num'},`本週 ${q.done}/${q.total}`));else{const x=nextOcc(n.rep,addD(today(),-1));if(x)meta.append(h('span',{class:'num'},'下次 '+whenLabel(x)))}
     if(q.miss&&!repOver(n))meta.append(h('span',{class:'chip late num'},`未完成 ${q.miss}`))}
-  const w=ctx.when&&n.kind==='task'&&eff(n);if(w)meta.append(h('button',{class:'chip num',type:'button',title:n.when?'排程':'排程（跟著母項）',onclick:e=>datePop(e.currentTarget,n)},whenLabel(w)));
+  const w=ctx.when&&n.kind==='task'&&eff(n),lt=n.kind==='task'&&(ctx.when||n.when)?lateOnly(n):null;
+  if(w)meta.append(h('button',{class:'chip num'+(lt?' late':''),type:'button',title:n.when?'排程':'排程（跟著母項）',onclick:e=>datePop(e.currentTarget,n)},lt?lt.t:whenLabel(w)));
+  else if(lt)meta.append(h('span',{class:'chip late num',title:'排程日期已過、還沒完成'},lt.t));
   const du=dueInfo(n);if(du)meta.append(h('button',{class:'chip num '+du.c,type:'button',title:'截止日 '+md(n.due),onclick:e=>datePop(e.currentTarget,n)},du.t));
   if(ctx.crumb&&depth===0){const r=rootOf(n),i=identOf(n),txt=crumbText(n);
     meta.append(r.kind==='project'?h('button',{class:'crumb',type:'button',title:`開啟專案：${txt}（${i?i.name:'不屬於任何身份'}）`,onclick:()=>openProject(r.id)},dot(i),h('span',{},txt)):h('span',{class:'crumb',title:txt},dot(i),h('span',{},txt)))}
@@ -1069,7 +1076,7 @@ function weekImages(wk){
   y+=18;
   const row=(n,slot,d,st)=>{
     const rp=n.kind==='repeat',ch=rp?[]:kids(n.id).filter(c=>eff(c)===slot&&tips(c).some(l=>eff(l)===slot)),leaf=rp||isLeaf(n);if(leaf&&!n.title.trim())return;
-    const q=prog(leaves(n).filter(l=>eff(l)===slot)),done=rp?st==='done':leaf?n.done:q.total>0&&q.done===q.total,x0=M+74+d*22,du=rp&&st==='miss'?{t:'未完成',c:'late'}:dueInfo(n);
+    const q=prog(leaves(n).filter(l=>eff(l)===slot)),done=rp?st==='done':leaf?n.done:q.total>0&&q.done===q.total,x0=M+74+d*22,du=rp&&st==='miss'?{t:'未完成',c:'late'}:dueInfo(n)||lateOnly(n);
     font(12);const side=[!leaf&&q.total?`${q.done}/${q.total}`:'',du?du.t:'',d===0?fit(crumbText(n),190):''].filter(Boolean).join('　'),sw=side?g.measureText(side).width+16+(d===0?14:0):0;
     font(15,n.kind==='project'?600:400);const lines=wrap(rp?'↻ '+n.title+(st==='skip'?'（跳過）':''):(n.title||'未命名'),W-M-x0-26-sw);need(lines.length*23+4);
     g.lineWidth=1.5;g.beginPath();g.arc(x0+8,y+11,7.5,0,7);if(done){g.fillStyle='#3C6E5B';g.fill();g.strokeStyle='#fff';g.beginPath();g.moveTo(x0+4.5,y+11.5);g.lineTo(x0+7,y+14);g.lineTo(x0+11.8,y+8);g.stroke()}else{g.strokeStyle='#716D64';g.stroke()}
