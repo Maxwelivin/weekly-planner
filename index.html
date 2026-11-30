@@ -124,6 +124,7 @@ button.crumb:hover{color:var(--ink);text-decoration:underline;text-underline-off
 .chip{white-space:nowrap;border-radius:6px;padding:0 4px}
 .chip:hover{color:var(--ink)}
 .chip.soon,.bl .t small.soon{color:var(--warn)}
+.mrow{display:flex;align-items:center;gap:6px;padding:3px 8px}.mrow .num{flex:1;font-size:13px}.mrow .mb{font-size:12px;color:var(--ink2);padding:3px 8px;border-radius:7px;background:var(--panel)}.mrow .mb:hover{background:var(--line)}
 .chip.late,.bl .t small.late{color:var(--danger);font-weight:600}
 .acts{display:flex;flex:none;opacity:0;padding-top:2px}
 .row:hover>.acts,.row:focus-within>.acts{opacity:1}
@@ -446,6 +447,17 @@ const isDone=n=>{if(isLeaf(n))return n.done;const l=leaves(n);return l.length>0&
 /* 重複事項：設定方式同 iPhone 提醒事項；每個重複的日子各自一列、可不照順序打勾；
    過了沒勾的留在原本那天標「未完成」。log={日期:'done'|'skip'}；不算進度、沒有子步驟、可有截止日 */
 const repOver=n=>!!n.rep.until&&n.rep.until<today();
+/* 整個重複期間的成績：過去的重複日沒勾也沒跳過＝漏做（今天還來得及，不算） */
+function repLife(n){const t=today();let done=0,skip=0,miss=0,ds=[],x=addD(n.rep.from,-1);
+  for(let i=0;i<4000;i++){x=nextOcc(n.rep,x);if(!x||x>=t)break;const st=n.log[x];if(st==='done')done++;else if(st==='skip')skip++;else{miss++;ds.push(x)}}
+  for(const k in n.log)if(n.log[k]==='done'&&!ds.includes(k)&&(k>=t||!isOcc(n.rep,k)))done++;
+  return{done,skip,miss,ds,total:done+miss}}
+/* 結束了但還有漏做的，不算完成，要處理過才算 */
+const repPending=n=>repOver(n)&&repLife(n).miss>0;
+function missPop(anchor,n){const L=repLife(n);
+  pop(anchor,h('div',{},cap(`漏做的 ${L.miss} 天`),...L.ds.map(x=>h('div',{class:'mrow'},h('span',{class:'num'},whenLabel(x)),
+      h('button',{type:'button',class:'mb',onclick:()=>{repSet(n,x,'done');closePop()}},'補完成'),h('button',{type:'button',class:'mb',onclick:()=>{repSet(n,x,'skip');closePop()}},'跳過'))),
+    h('hr'),mi('全部算跳過',()=>{mutate(()=>{for(const x of L.ds)n.log[x]='skip'});toast(`已把 ${L.ds.length} 天算跳過`,true)})))}
 function repStat(n,wk){const t=today();let done=0,total=0,miss=0;for(let i=0;i<7;i++){const d=addD(wk,i);if(!isOcc(n.rep,d)||n.log[d]==='skip')continue;total++;if(n.log[d]==='done')done++;else if(d<t)miss++}return{done,total,miss}}
 const repsOf=n=>kids(n.id).flatMap(c=>c.kind==='repeat'?[c]:repsOf(c));
 const repsAll=()=>{const o=new Map(state.identities.map((x,i)=>[x.id,i]));return Object.values(state.nodes).filter(n=>n.kind==='repeat'&&!archived(n)).sort((a,b)=>(o.get(rootOf(a).identity)??99)-(o.get(rootOf(b).identity)??99)||a.ord-b.ord)};
@@ -728,14 +740,15 @@ function item(n,ctx,depth=0){
   const meta=h('div',{class:'meta'});
   if(!leaf&&p.total)meta.append(h('span',{class:'num'},`${p.done}/${p.total}`));
   if(n.kind==='repeat'){const q=repStat(n,thisWeek()),go=e=>repPop(e.currentTarget,n);meta.append(h('button',{class:'chip',type:'button',title:'重複設定',onclick:go},repLabel(n)));
-    if(repOver(n))meta.append(h('span',{},'已結束'));else if(q.total)meta.append(h('span',{class:'num'},`本週 ${q.done}/${q.total}`));else{const x=nextOcc(n.rep,addD(today(),-1));if(x)meta.append(h('span',{class:'num'},'下次 '+whenLabel(x)))}
-    if(q.miss)meta.append(h('span',{class:'chip late num'},`未完成 ${q.miss}`))}
+    if(repOver(n)){const L=repLife(n);meta.append(h('span',{class:'num'},`已結束・完成 ${L.done}/${L.total}`));
+      if(L.miss)meta.append(h('button',{class:'chip late num',type:'button',title:'處理漏做的日子',onclick:e=>missPop(e.currentTarget,n)},`漏 ${L.miss} 天`))}else if(q.total)meta.append(h('span',{class:'num'},`本週 ${q.done}/${q.total}`));else{const x=nextOcc(n.rep,addD(today(),-1));if(x)meta.append(h('span',{class:'num'},'下次 '+whenLabel(x)))}
+    if(q.miss&&!repOver(n))meta.append(h('span',{class:'chip late num'},`未完成 ${q.miss}`))}
   const w=ctx.when&&n.kind==='task'&&eff(n);if(w)meta.append(h('button',{class:'chip num',type:'button',title:n.when?'排程':'排程（跟著母項）',onclick:e=>datePop(e.currentTarget,n)},whenLabel(w)));
   const du=dueInfo(n);if(du)meta.append(h('button',{class:'chip num '+du.c,type:'button',title:'截止日 '+md(n.due),onclick:e=>datePop(e.currentTarget,n)},du.t));
   if(ctx.crumb&&depth===0){const r=rootOf(n),i=identOf(n),txt=crumbText(n);
     meta.append(r.kind==='project'?h('button',{class:'crumb',type:'button',title:`開啟專案：${txt}（${i?i.name:'不屬於任何身份'}）`,onclick:()=>openProject(r.id)},dot(i),h('span',{},txt)):h('span',{class:'crumb',title:txt},dot(i),h('span',{},txt)))}
   const acts=h('div',{class:'acts'},n.kind==='project'?ib('open','開啟專案',()=>openProject(n.id),'s'):n.kind==='repeat'?ib('cal','截止日與重複設定',e=>datePop(e.currentTarget,n),'s'):ib('cal','排程與截止日',e=>datePop(e.currentTarget,n),'s'),ib('more','更多',e=>rowMenu(e.currentTarget,n,ctx,prev(),nested()),'s'));
-  el.append(h('div',{class:'row'+(done?' done':'')+(n.kind==='project'?' proj':'')+(n.kind==='repeat'?' rep'+(repOver(n)?' ended':''):''),'data-row':n.id},
+  el.append(h('div',{class:'row'+(done?' done':'')+(n.kind==='project'?' proj':'')+(n.kind==='repeat'?' rep'+(repOver(n)&&!repPending(n)?' ended':''):''),'data-row':n.id},
     h('span',{class:'handle',html:I.grip,title:'拖曳調整',onpointerdown:e=>startDrag(e,n)}),
     h('button',{class:'chev'+(n.open?' open':'')+(ch.length?'':' nil'),type:'button','aria-label':n.open?'收合':'展開','aria-expanded':n.open,html:I.chev,onclick:()=>{n.open=!n.open;save();render()}}),
     chk,n.kind==='repeat'&&h('span',{class:'rico',html:I.rep,title:'重複事項'}),ta,acts,meta));
@@ -866,7 +879,7 @@ function backlog(){
 /* ───────── 身份 ───────── */
 function viewIdent(){
   const wkOnly=ui.scope==='week',wk=thisWeek(),inS=l=>!wkOnly||weekOf(eff(l))===wk;
-  const showRep=r=>wkOnly?[0,1,2,3,4,5,6].some(i=>{const d=addD(wk,i);return isOcc(r.rep,d)||r.log[d]}):!(ui.hideDone&&repOver(r));
+  const showRep=r=>wkOnly?[0,1,2,3,4,5,6].some(i=>{const d=addD(wk,i);return isOcc(r.rep,d)||r.log[d]}):!(ui.hideDone&&repOver(r)&&!repPending(r));
   const ctx={inWeek:wkOnly,wk,slot:null,crumb:false,when:true,leaf:inS,
     show:n=>{if(n.kind==='repeat')return showRep(n);if(hasBlank(n)||repsOf(n).some(showRep))return true;const ls=leaves(n).filter(inS);
       if(!ls.length)return n.kind==='project'&&!wkOnly;
@@ -923,7 +936,7 @@ function viewProject(){
     const g=prog(leaves(p));list.append(h('button',{class:'pi',type:'button','aria-current':p===cur,onclick:()=>{ui.project=p.id;saveUI();render()}},h('div',{class:'r'},h('span',{},p.title||'未命名專案'),h('span',{class:'num'},g.total?g.pct+'%':'')),meter('pi:'+p.id,g.pct,'thin',(p.title||'未命名專案')+'進度')))}
   list.append(nb);
   const ls=leaves(cur),g=prog(ls),i=identOf(cur),du=dueInfo(cur),wl=ls.filter(l=>weekOf(eff(l))===thisWeek());
-  const ctx={inWeek:false,wk:thisWeek(),slot:null,crumb:false,when:true,leaf:()=>true,show:n=>n.kind==='repeat'?!(ui.hideDone&&repOver(n)):hasBlank(n)||repsOf(n).some(r=>!repOver(r))||!(ui.hideDone&&isDone(n))};
+  const ctx={inWeek:false,wk:thisWeek(),slot:null,crumb:false,when:true,leaf:()=>true,show:n=>n.kind==='repeat'?!(ui.hideDone&&repOver(n)&&!repPending(n)):hasBlank(n)||repsOf(n).some(r=>!repOver(r))||!(ui.hideDone&&isDone(n))};
   const pt=h('textarea',{class:'ptitle',rows:1,maxlength:300,'data-id':cur.id,'data-pt':'1','aria-label':'專案名稱',placeholder:'未命名專案',spellcheck:'false',value:cur.title,onfocus:()=>beginEdit(cur.id),
     oninput:()=>{const v=pt.value.replace(/\s*\n\s*/g,' ');if(v!==pt.value)pt.value=v;beginEdit(cur.id);edit.changed=true;cur.title=v;grow(pt);saveSoon()},onblur:()=>{if(rendering)return;if(flushEdit()){flushSave();setTimeout(soft,0)}},
     onkeydown:e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){e.preventDefault();refocus('proj:'+cur.id)}else if(e.key==='Escape')pt.blur()}});
